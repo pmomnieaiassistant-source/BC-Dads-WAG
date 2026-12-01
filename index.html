@@ -647,9 +647,12 @@ h2.h{font-size:18px}
     if (S.me.easy) return '<section class="card col" style="gap:12px">' + row + '<button class="btn" data-a="easyLog">Log workout</button></section>';
     return '<section class="card row between">' + row.slice('<div class="row between">'.length, -'</div>'.length) + '</section>';
   }
+  // Easy mode: on every tab, a quick way to switch it off.
+  function easyBanner() {
+    return S.me.easy ? '<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Easy mode is on.</span><button class="link" data-a="easyOff">Turn off</button></div>' : '';
+  }
   function viewFeed() {
-    var h = S.me.easy ? '<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Easy mode is on.</span><button class="link" data-a="easyOff">Turn off</button></div>' : '';
-    h += oweCard();
+    var h = oweCard();
     if ((S.me.sessions || S.me.prog) && window.WAGProg) h += WAGProg.feedCard();   // a workout in progress, or today's planned sessions (only you see these)
     if (S.me.whoop === 'reconnect') h += '<div class="banner">Your WHOOP got disconnected. Your past workouts are safe. <button class="link" data-a="connect">Reconnect WHOOP</button></div>';
     h += '<div class="row" style="flex-wrap:wrap">' + ['all', 'workouts', 'callouts', 'badges'].map(function (f) { return '<button class="pill' + (ui.filter === f ? ' on' : '') + '" data-a="filter" data-id="' + f + '">' + nice(f) + '</button>'; }).join('') + '</div>';
@@ -1579,7 +1582,7 @@ h2.h{font-size:18px}
     if ((S.me.sessions || S.me.prog) && window.WAGProg && !ui.progInit) { ui.progInit = true; WAGProg.init(); }
     if (!showFab) setFab(false);
     // While a full-screen page is open the tab underneath is not drawn, so there is only ever one copy of each post on the page.
-    view.innerHTML = open ? '' : { feed: viewFeed, tracker: viewTracker, bets: viewBets, challenges: viewChallenges, me: viewMe }[ui.tab]();
+    view.innerHTML = open ? '' : easyBanner() + { feed: viewFeed, tracker: viewTracker, bets: viewBets, challenges: viewChallenges, me: viewMe }[ui.tab]();
     renderSheet();
   }
 
