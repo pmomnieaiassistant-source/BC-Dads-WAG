@@ -1300,7 +1300,12 @@ h2.h{font-size:18px}
       '<div><h2 style="font-size:24px">Hey ' + esc(S.me.name) + '</h2><p class="sub" style="margin-top:4px">Worked out today?</p></div>' +
       '<button class="btn" data-a="easyLog" style="min-height:min(34vh,260px);font-size:30px;border-radius:32px">Log workout</button>' +
       '<p class="sub">Logs a 30 minute easy workout for today</p>' +
-      '<button class="link" data-a="easyClose">Not now</button></div>', '');
+      '<button class="link" data-a="easyClose">Not now</button></div>' +
+      '<p class="sub" style="text-align:center;margin-top:12px">Easy mode is on. <button class="link" data-a="easyOff">Turn off</button></p>', '');
+  }
+  function easyOffSheet() {
+    return sheetWrap('Easy mode is off', '<div class="col" style="gap:14px;min-height:40vh;justify-content:center;text-align:center"><p style="font-size:18px">Easy mode is off.</p><p class="sub">You can turn it back on any time in Settings, under Me.</p></div>',
+      '<button class="btn" data-a="easyClose">OK</button>');
   }
   function easyDone() { ui.easyOpen = false; showNews(); }
   function easyRow() {
@@ -1535,7 +1540,7 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
@@ -1716,6 +1721,10 @@ h2.h{font-size:18px}
     easyToggle: function () {
       var on = !S.me.easy; S.me.easy = on; renderSheet(); render();
       api('easySet', { on: on ? 'TRUE' : 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = !on; renderSheet(); render(); toast('Could not save that.', true); } });
+    },
+    easyOff: function () {
+      S.me.easy = false; closeAll(); pushSheet({ t: 'easyoff' });
+      api('easySet', { on: 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = true; toast('Could not turn it off. Try again in Settings.', true); } });
     },
     easyClose: function () { closeAll(); render(); easyDone(); },
     easyLog: function () {
