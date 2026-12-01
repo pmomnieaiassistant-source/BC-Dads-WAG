@@ -1,0 +1,158 @@
+// ================================================================
+// BC Dads WAG - Program.gs: workout programs (ported from MH Lift)
+//
+// Sessions (one designed workout), Blocks (a reusable week), a Planner (weeks with dates) and the log of
+// guided workouts, per person. All sessions are public: everyone with the program sees every session, with
+// "Last done by <name> on <date>". Picking someone else's session copies it, so edits never change theirs.
+// Import: any pasted text is turned into the session format by Claude (needs ANTHROPIC_API_KEY in Script properties).
+//
+// Who sees it: Settings > program_who = "all", or participant ids (e.g. p001, p005). Blank = the admins only.
+// Storage: one "Program" tab, one row per record: owner, tbl, id, data (JSON), updated.
+// ================================================================
+
+var PROG_TABLES = ['Sessions', 'Blocks', 'PlanWeeks', 'PlanDays', 'Workouts', 'Maxes', 'Settings'];
+var PROG_IMPORTS_PER_DAY = 25;
+
+function progAllowed_(me, settings) {
+  var who = str_(settings.program_who);
+  if (/^(all|everyone)$/i.test(who)) return true;
+  return csv_(who || settings.admins || DEFAULTS.admins || '').indexOf(str_(me.pid)) !== -1 || (!who && isAdmin_(me, settings));
+}
+
+// Same as the app's sessionKey(): one fingerprint for the same workout text, whoever saved it.
+function progKey_(text) {
+  var s = String(text || '').toLowerCase().replace(/\/\/.*$/mg, '').replace(/\s+/g, ' ').trim(), h = 5381;
+  for (var i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return (h >>> 0).toString(36);
+}
+
+function progRows_() {
+  return readTable_(TAB.PROG).map(function(r) {
+    var d = null; try { d = JSON.parse(r.data || 'null'); } catch (e) {}
+    return { owner: str_(r.owner), tbl: str_(r.tbl), id: str_(r.id), data: d, _row: r._row };
+  }).filter(function(r) { return r.data && r.owner && r.tbl && r.id; });
+}
+
+function progApi_(me, action, req) {
+  var settings = readSettings_();
+  if (!progAllowed_(me, settings)) return { ok: false, error: 'Not available yet.' };
+  try {
+    if (action === 'progState') return withReadCache_(function() { return { ok: true, prog: progState_(me) }; });
+    if (action === 'progImport') return progImport_(me, req, settings);
+    if (action === 'progWrite') {
+      var lk = LockService.getScriptLock();
+      if (!lk.tryLock(25000)) return { ok: false, error: 'Busy for a moment. Try again.' };
+      try { return progWrite_(me, req, settings); } finally { try { lk.releaseLock(); } catch (e) {} }
+    }
+  } catch (err) { return { ok: false, error: String(err && err.message || err) }; }
+  return { ok: false, error: 'Unknown action' };
+}
+
+function progState_(me) {
+  var rows = progRows_(), people = {}, mine = {}, keyOf = {}, shared = [], seen = {}, last = {};
+  readPeople_().forEach(function(p) { people[p.pid] = p.name; });
+  PROG_TABLES.forEach(function(t) { mine[t] = []; });
+  rows.forEach(function(r) {
+    if (r.tbl === 'Sessions') keyOf[r.owner + '|' + r.id] = progKey_(r.data.text);
+    if (r.owner === me.pid && mine[r.tbl]) mine[r.tbl].push(r.data);
+  });
+  // "Last done by": the newest finished workout of each session, by anyone.
+  rows.forEach(function(r) {
+    if (r.tbl !== 'Workouts' || r.data.status !== 'done' || !r.data.sessionId) return;
+    var k = keyOf[r.owner + '|' + r.data.sessionId] || (r.data.key || '');
+    if (!k) return;
+    var d = str_(r.data.date);
+    if (!last[k] || d > last[k].date || (d === last[k].date && str_(r.data.end) > last[k].end)) last[k] = { date: d, name: people[r.owner] || '', pid: r.owner, end: str_(r.data.end) };
+  });
+  var myKeys = {};
+  mine.Sessions.forEach(function(s) { myKeys[progKey_(s.text)] = true; });
+  // Everyone else's sessions (each one once, by content), oldest first so the original keeps its place.
+  rows.filter(function(r) { return r.tbl === 'Sessions' && r.owner !== me.pid; })
+    .sort(function(a, b) { return (a.data.created || 0) - (b.data.created || 0); })
+    .forEach(function(r) {
+      var k = keyOf[r.owner + '|' + r.id];
+      if (myKeys[k] || seen[k]) return;
+      seen[k] = true;
+      shared.push({ owner: r.owner, id: r.id, name: r.data.name, tags: r.data.tags || [], text: r.data.text, created: r.data.created || 0, key: k });
+    });
+  Object.keys(last).forEach(function(k) { delete last[k].end; });
+  return { tables: mine, shared: shared, lastDone: last, me: me.pid, hasAi: !!scrubKey_() };
+}
+
+function progWrite_(me, req, settings) {
+  var ops = req.ops;
+  if (typeof ops === 'string') { try { ops = JSON.parse(ops); } catch (e) { ops = null; } }
+  if (!ops || !ops.length) return { ok: true };
+  if (ops.length > 200) throw new Error('Too many changes at once.');
+  var rows = progRows_(), idx = {}, admin = isAdmin_(me, settings), add = [], dels = [], refused = [];
+  rows.forEach(function(r) { idx[r.owner + '|' + r.tbl + '|' + r.id] = r; });
+  // One bad or refused change never blocks the others (the phone saves in a queue): it is skipped and reported back.
+  ops.forEach(function(op) { try { one(op); } catch (e) { refused.push({ t: str_(op.t), id: str_(op.del != null ? op.del : (op.row || {}).id), error: e.message }); } });
+  function one(op) {
+    var t = str_(op.t);
+    if (PROG_TABLES.indexOf(t) === -1) throw new Error('Unknown table ' + t);
+    if (op.del != null) {
+      var key = me.pid + '|' + t + '|' + str_(op.del), hit = idx[key];
+      if (!hit) return;
+      if (t === 'Sessions' && !admin) {
+        var used = rows.some(function(r) {
+          return (r.tbl === 'Sessions' && r.owner !== me.pid && str_(r.data.fromShared) === me.pid + '|' + hit.id) ||
+                 (r.tbl === 'Workouts' && r.owner === me.pid && str_(r.data.sessionId) === hit.id && r.data.status === 'done');
+        });
+        if (used) throw new Error('Someone has done or copied this session, so it stays in the library.');
+      }
+      dels.push(hit._row); delete idx[key];
+      return;
+    }
+    var row = op.row || {}, id = str_(row.id);
+    if (!id || id.length > 80) throw new Error('Bad record id.');
+    var json = JSON.stringify(row);
+    if (json.length > 45000) throw new Error('That is too big to save.');
+    var k2 = me.pid + '|' + t + '|' + id, old = idx[k2];
+    var rec = { owner: me.pid, tbl: t, id: id, data: json, updated: nowIso_() };
+    if (old && old._row) updateRow_(TAB.PROG, old._row, rec);
+    else { add.push(rec); idx[k2] = { owner: me.pid, tbl: t, id: id, data: row }; }
+  }
+  appendRows_(TAB.PROG, add);
+  dels.sort(function(a, b) { return b - a; }).forEach(function(r) { tab_(TAB.PROG).deleteRow(r); });
+  return { ok: true, refused: refused };
+}
+
+// Any text in, session-format text out (checked and previewed by the app before anything is saved).
+function progImport_(me, req, settings) {
+  var key = scrubKey_(), text = str_(req.text);
+  if (!key) return { ok: true, noAi: true };
+  if (text.length < 3) throw new Error('Paste a workout first.');
+  if (text.length > 20000) throw new Error('That is too long. Paste one program at a time.');
+  var cache = CacheService.getScriptCache(), ck = 'progimp_' + me.pid + '_' + todayIso_(settings.timezone || 'America/New_York'), n = parseInt(cache.get(ck) || '0', 10);
+  if (n >= PROG_IMPORTS_PER_DAY) throw new Error('That is the limit for today. Try again tomorrow.');
+  cache.put(ck, String(n + 1), 86400);
+  var body = {
+    model: str_(settings.program_model) || 'claude-opus-5-5', max_tokens: 16000,
+    system: PROG_SYNTAX + '\n\nReturn JSON: "text" is the formatted sessions (one "#" heading per session, never a code fence), "note" is one short sentence about anything you had to guess, or empty.',
+    messages: [{ role: 'user', content: 'Rewrite this workout in the session format:\n\n' + text }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: { type: 'object', properties: { text: { type: 'string' }, note: { type: 'string' } }, required: ['text', 'note'], additionalProperties: false } } }
+  };
+  var r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(body) });
+  if (r.getResponseCode() !== 200) { logRun_('prog_import_error', 0, r.getResponseCode() + ' ' + truncate_(r.getContentText(), 300)); throw new Error('The AI could not read that right now (' + r.getResponseCode() + '). Try again.'); }
+  var j = JSON.parse(r.getContentText());
+  if (j.stop_reason === 'refusal') throw new Error('The AI would not read that one.');
+  var blk = (j.content || []).filter(function(b) { return b.type === 'text'; })[0], out = null;
+  try { out = JSON.parse(blk.text); } catch (e) {}
+  if (!out || !str_(out.text)) throw new Error('The AI did not return a workout. Try pasting it again.');
+  return { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note) };
+}
+
+// Guided workouts in the feed: the session name and one line per card, from the log saved when it was finished.
+function progFeedMap_() {
+  var out = {};
+  readTable_(TAB.PROG).forEach(function(r) {
+    if (str_(r.tbl) !== 'Workouts') return;
+    var d = null; try { d = JSON.parse(r.data || 'null'); } catch (e) {}
+    if (d && d.status === 'done') out[str_(r.id)] = { name: str_(d.name), lines: (d.summary || []).slice(0, 40), notes: str_(d.notes) };
+  });
+  return out;
+}
+
+var PROG_SYNTAX = "WORKOUT SESSION FORMAT\nInstructions for an AI assistant (ChatGPT, Claude, etc.)\n\nYou will be given a workout in any form (notes, a photo transcript, a program from a book or website). Rewrite it in the format below so it can be pasted into the app. Reply with ONLY the formatted text in a single code block, no explanations. If something does not fit the format, put it on a \"> \" note line rather than leaving it out.\n\n------------------------------------------------------------\nSTRUCTURE\n------------------------------------------------------------\n# Session name             Starts a session. Several sessions in one reply are fine, one \"#\" each\n                           (e.g. a 4-week program = \"# Week 1 Day 1\", \"# Week 1 Day 2\", ...).\ntags: strength, barbell    Optional, right under the session name.\nnotes: anything            Optional session note.\n## Phase name              Starts a phase: Warm-up, Strength, Conditioning, Cool-down, etc.\nCard line                  A line that does NOT start with \"-\" is a card (one exercise or one block).\n- detail line              Lines starting with \"- \" belong to the card above.\n  - nested line            Indented \"- \" lines belong to the item above (parts of a complex, alternatives).\n> note                     Shown to the athlete during the workout.\n// comment                 Ignored.\n\n------------------------------------------------------------\nONE EXERCISE WITH SETS\n------------------------------------------------------------\nBack Squat 5x5 @ 225 lb rest 3:00\nIncline DB Press 4x8-10 @ 70 lb RIR 2 rest 2:00 tempo 3-1-1-0\nPress 3x5+ @ 115 lb             \"+\" = last set as many reps as possible\nPull-up 3x8                     no load = body weight\nPlank 3x30s\nPistol Squat 3x5/side\n\nWhen sets differ, write the name alone, then one \"- \" line per set:\nDeadlift\n- warmup 5 @ 135 lb\n- warmup 3 @ 225 lb\n- 5 @ 75% TM\n- 3 @ 85% TM\n- 1+ @ 95% TM\nrest: 3:00\n\nSet line kinds: warmup, backoff, top, drop, mini, amrap (default is a working set).\n- backoff 3x5 @ -10%                    (percent of the set before)\n- drop 10 @ 50 lb > 8 @ 40 lb > max @ 30 lb\n- mini 5 x 5 rest 5s                    (myo-rep mini sets)\nTrap Bar Jump 3 x 6/2 @ 95 lb           (cluster: 3 sets of 6 done in clusters of 2)\nintra-rest: 20s\n\n------------------------------------------------------------\nLOADS (after \"@\")\n------------------------------------------------------------\n@ 225 lb   @ 100 kg   @ 24kg   @ 2x24kg (two kettlebells)   @ 95/65 lb (Rx men/women)\n@ 75%      (of 1 rep max)      @ 75% TM (of training max)\n@ RPE 8    RIR 2\n@ BW       @ BW+25 lb          @ BW-30 lb (assisted)\n@ red band   @ damper 6   @ level 8   @ 5K pace   @ split 1:55, 28 spm   @ 250 W   @ zone 2\nUnits: lb or kg. Times: 90s, 1:30, 2 min. Distances: 400m, 1 km, 1 mi, 50 ft. Calories: 15 cal.\n\n------------------------------------------------------------\nBLOCKS (card line is the format, \"- \" lines are the movements)\n------------------------------------------------------------\nSuperset x3 rest 90s\n- A1 Pull-up 8-10\n- A2 Dip 8-10\n\nCircuit 3 rounds rest 60s\n- 10 Push-up\n- 15 Air Squat\n- 30s Plank\n\nComplex 5 sets @ 2x24kg rest 90s\n- 2 Double Clean\n- 1 Double Press\n- 3 Double Front Squat\n\nEMOM 12                         every minute on the minute, 12 minutes\n- 12 KB Swing @ 24kg            (no prefix = every minute)\nE2MOM 20                        every 2 minutes for 20 minutes\nEMOM 12\n- odd: 12 Swing @ 24kg          alternate by minute\n- even: 6/side Goblet Lunge @ 16kg\nEMOM 15\n- 1: 10 Burpee                  rotate: minute 1, 2, 3, then repeat\n- 2: 15 Wall Ball @ 20 lb\n- 3: 12 Cal Row\n\nAMRAP 20:00\n- 5 Pull-up\n- 10 Push-up\n- 15 Air Squat\n\nFor time cap 20:00 @ vest 20 lb\n- 1 mi Run\n- 100 Pull-up\n- 1 mi Run\n\n5 rounds for time\n- 400m Run\n- 15 Overhead Squat @ 95 lb\n\n21-15-9 for time cap 10:00\n- Thruster @ 95/65 lb\n- Pull-up\nscaled: Thruster @ 65 lb, Ring Row\n\nDeath by Burpee                 1 rep the first minute, 2 the second... until you can't\n\nTabata                          8 rounds of 20s on / 10s off\n- Air Bike\n\nIntervals 6 x 30s on / 90s off\n- Row @ damper 6\nIntervals 10 x 40s on / 20s off\n- odd: KB Swing @ 24kg\n- even: Burpee\nIntervals 8 x 400m on / 90s off      (distance or calorie work is ended with a \"Lap done\" button)\n- Run @ 5K pace\nIntervals 6 x 15 cal on / 1:00 off\n- Echo Bike\nPyramid 1:00 / 2:00 / 3:00 / 2:00 / 1:00 on, rest = work\n- Bike @ 250 W\n\nSteady 45:00 zone 2\n- Bike\nSteady 5 km\n- Run @ easy\nRow 500m easy                   a single steady piece can also be one line\n\nTest 5:00                       finish the work inside the time\n- 100 One-Arm Swing @ 24kg\n\n------------------------------------------------------------\nOPTIONS (put under any card)\n------------------------------------------------------------\nrest: 2:00        tempo: 3-1-1-0        score: rounds+reps        scaled: ...\n- alt: Knee Push-up | Push-up | Diamond Push-up     (progression options, under a movement, indented)\n\n------------------------------------------------------------\nFULL EXAMPLE\n------------------------------------------------------------\n# Upper Strength A\ntags: barbell, upper\n\n## Warm-up\nRow 500m easy\nCircuit 2 rounds\n- 10 Band Pull-apart\n- 10 Push-up\n\n## Strength\nBench Press\n- warmup 5 @ 45%\n- 5 @ 75% TM\n- 3 @ 85% TM\n- 1+ @ 95% TM\nrest: 3:00\n> Last set: stop one rep short of failure.\n\nSuperset x3 rest 90s\n- A1 Weighted Pull-up 5 @ BW+25 lb\n- A2 DB Row 10/side @ 70 lb\n\n## Conditioning\nEMOM 10\n- odd: 12 KB Swing @ 24kg\n- even: 10 Burpee\n";

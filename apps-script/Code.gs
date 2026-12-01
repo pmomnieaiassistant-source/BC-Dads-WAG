@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '9.11';
+var V7_VERSION = '10.0';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -41,14 +41,14 @@ var TAB = {
   CYCLES: 'Cycles', EVENTS: 'Feed_Events', COMMENTS: 'Comments',
   REACTIONS: 'Reactions', POTS: 'Bet_Pots', BANK: 'Bank_Log',
   MEMBERS: 'Challenge_Members', WEIGHTS: 'Weights', RUN_LOG: 'Run_Log',
-  TRACKER: 'Tracker', BETS: 'Side_Bets', WAGERS: 'Side_Wagers', FEEDBACK: 'Feedback', UPDATES: 'Updates', PHOTOS: 'Photos', CPOTS: 'Custom_Pots', CHAL: 'Custom_Challenges', CHK: 'Challenge_Checkins', SCRUB: 'Scrub_Log'
+  TRACKER: 'Tracker', BETS: 'Side_Bets', WAGERS: 'Side_Wagers', FEEDBACK: 'Feedback', UPDATES: 'Updates', PHOTOS: 'Photos', CPOTS: 'Custom_Pots', CHAL: 'Custom_Challenges', CHK: 'Challenge_Checkins', SCRUB: 'Scrub_Log', PROG: 'Program'
 };
 
 var HEAD = {
   Workouts: ['workout_id', 'participant_id', 'workout_date', 'workout_start', 'workout_end',
              'duration_minutes', 'strain', 'source', 'activity', 'effort', 'note', 'created_at', 'status', 'edited_at',
              'avg_hr', 'max_hr', 'kilojoules', 'distance_m', 'zones', 'link_to', 'entered_by',
-             'title', 'description', 'device', 'avg_watts', 'max_watts', 'output_kj', 'cadence', 'calories', 'elevation_m', 'merged_into'],   // the last row: Strava (Peloton class, output, watts...)
+             'title', 'description', 'device', 'avg_watts', 'max_watts', 'output_kj', 'cadence', 'calories', 'elevation_m', 'merged_into', 'prog_id'],   // the last row: Strava (Peloton class, output, watts...)
   Cycles: ['cycle_key', 'participant_id', 'cycle_date', 'strain', 'updated_at'],
   Feed_Events: ['event_id', 'created_at', 'type', 'participant_id', 'week', 'title', 'body', 'deleted'],
   Comments: ['comment_id', 'target_id', 'participant_id', 'text', 'created_at'],
@@ -58,6 +58,7 @@ var HEAD = {
   Custom_Challenges: ['chal_id', 'created_at', 'created_by', 'name', 'rules', 'weeks', 'fine', 'start_date', 'status', 'members', 'joined'],
   Challenge_Checkins: ['checkin_id', 'chal_id', 'participant_id', 'week', 'answer', 'created_at'],
   Scrub_Log: ['log_id', 'created_at', 'participant_id', 'status', 'primary_id', 'duplicate_ids', 'confidence', 'reason', 'fingerprint'],
+  Program: ['owner', 'tbl', 'id', 'data', 'updated'],
   Photos: ['photo_id', 'target_id', 'participant_id', 'file_id', 'created_at'],
   Bet_Pots: ['week', 'end_amount', 'members', 'settled_by', 'settled_at'],
   Bank_Log: ['entry_id', 'created_at', 'type', 'participant_id', 'week', 'amount', 'note', 'status', 'confirmed_by', 'confirmed_at'],
@@ -1192,6 +1193,9 @@ function handleApi_(req) {
     return { ok: true, usage: buildUsage_(actx), feedback: feedbackList_(), scrub: scrubList_(actx), scrubKey: !!scrubKey_(), scrubMode: scrubMode_(actx) };
   }
 
+  // Workout programs (Program.gs): their own data, so no recalculation of the tracker.
+  if (action === 'progState' || action === 'progWrite' || action === 'progImport') return progApi_(me, action, req);
+
   // Small actions that never touch the tracker data: no recalculation, quick answer.
   var LIGHT = { adminSet: apiAdminSet_, adminWeeksOff: apiAdminWeeksOff_, adminPersonAdd: apiAdminPersonAdd_, adminPersonSet: apiAdminPersonSet_, adminEditPost: apiAdminEditPost_, updateHide: apiUpdateHide_, pushToken: apiPushToken_, pushPrefs: apiPushPrefs_, pushTest: apiPushTest_, feedback: apiFeedback_, hidePost: apiHidePost_, unhidePosts: apiHidePost_, stravaOff: apiStravaOff_ };
   if (LIGHT[action]) {
@@ -1292,7 +1296,8 @@ function apiLogWorkout_(me, req, ctx) {
     workout_start: '', workout_end: '', duration_minutes: String(minutes), strain: '', source: 'app',
     activity: type, effort: effort, note: note,
     created_at: (forOther || back) && date !== ctx.today ? date + 'T17:00:00.000Z' : nowIso_(),   // a back-dated entry sits on its own day in the feed
-    status: 'active', entered_by: forOther ? me.pid : ''
+    status: 'active', entered_by: forOther ? me.pid : '',
+    prog_id: /^[A-Za-z0-9_-]{4,80}$/.test(str_(req.progId)) ? str_(req.progId) : ''   // a guided workout from the program: its details show on the card
   }]);
   if (forOther) return 'Logged for ' + who.name + '.';
   return minutes >= ctx.minTime ? 'Workout logged.' : 'Logged, but it needs ' + ctx.minTime + ' minutes to count.';
@@ -2421,7 +2426,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
   });
 
   var alias = {};
-  var items = [];
+  var items = [], progMap = null;
   ctx.workouts.forEach(function(w) {
     var p = ctx.byPid[w.participant_id];
     if (!p || !w._date) return;
@@ -2452,6 +2457,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
         var ed = echo && stravaAddsData_(echo) ? whoopDetail_(echo) : null;   // distance, power, climbing from a Strava copy of the WHOOP workout (not its WHOOP text)
         if (ed) { d = d || { avgHr: 0, maxHr: 0, kcal: 0, miles: 0, zones: [], sport: str_(w.activity), minutes: null }; ['miles', 'watts', 'maxWatts', 'output', 'cadence', 'elev'].forEach(function(k) { if (!d[k] && ed[k]) d[k] = ed[k]; }); }
         return d || sd; })(),
+      prog: str_(w.prog_id) ? (progMap || (progMap = progFeedMap_()))[str_(w.prog_id)] || null : null,
       strava: (!!sv && !isWhoopEcho_(sv)) || !!(echo && stravaAddsData_(echo)), whoop: !!ww || src === 'whoop' || !!(sv && isWhoopEcho_(sv)),
       tags: (function() {
         var t = [], whoopHere = src === 'whoop' || !!ww;
@@ -2809,7 +2815,7 @@ function buildStateCore_(me, ctx) {
     version: V7_VERSION, now: nowIso_(),
     lastSync: str_(PropertiesService.getScriptProperties().getProperty('LAST_SYNC_AT')),
     me: {
-      pid: me.pid, name: me.name, whoop: whoopStatus_(me.pid), strava: stravaStatus_(me.pid), push: pushInfo_(me), admin: isAdmin_(me, ctx.settings),
+      pid: me.pid, name: me.name, whoop: whoopStatus_(me.pid), strava: stravaStatus_(me.pid), prog: progAllowed_(me, ctx.settings), push: pushInfo_(me), admin: isAdmin_(me, ctx.settings),
       hidden: str_(ctx.settings[me.pid + '|hidden']).split(',').map(str_).filter(function(x) { return x; }),
       connectUrl: redirect ? redirect + '?connect=' + encodeURIComponent(me.key) : ''
     },

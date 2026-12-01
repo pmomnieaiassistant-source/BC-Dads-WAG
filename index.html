@@ -12,6 +12,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
+<link rel="stylesheet" href="prog.css">
 <script src="version.js"></script>
 <script src="config.js"></script>
 <script>
@@ -211,6 +212,7 @@ h2.h{font-size:18px}
 <div class="fabm" id="fabMenu" aria-hidden="true">
   <button data-a="fabBet"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6.5v1.5M12 16v1.5"/></svg>Propose side bet</button>
   <button data-a="openPost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Post</button>
+  <button data-a="fabProg" id="fabProg" style="display:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/></svg>Workout session</button>
   <button data-a="openLog"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/></svg>Log workout</button>
 </div>
 <button class="fab" id="fab" data-a="fabMenu" aria-label="New post or workout" aria-expanded="false" style="display:none"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -352,7 +354,7 @@ h2.h{font-size:18px}
     if (!quiet) setBusy(1, lock);
     // Give up after 45 seconds (2 minutes for a WHOOP sync) so a stuck request can never leave the app frozen.
     var ctl = window.AbortController ? new AbortController() : null;
-    var timer = setTimeout(function () { if (ctl) ctl.abort(); finish(); }, action === 'syncNow' ? 120000 : 45000);
+    var timer = setTimeout(function () { if (ctl) ctl.abort(); finish(); }, action === 'syncNow' || action === 'progImport' ? 120000 : 45000);
     return fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow', signal: ctl ? ctl.signal : undefined })
       .then(function (r) { return r.json(); })
       .then(function (j) {
@@ -376,6 +378,19 @@ h2.h{font-size:18px}
       .catch(function () { clearTimeout(timer); var was = finished; finish(); if (!quiet && !was) toast('Could not reach the tracker. Check your connection.', true); else if (!quiet) toast('That took too long. Pull down to try again.', true); return null; });
   }
   var apiSeq = 0, apiApplied = 0, spinCount = 0, lockCount = 0;
+  // What the workout program (prog.js) may use from the app.
+  window.WAG = {
+    api: function (a, d, q) { return api(a, d, q); }, toast: function (m, e) { toast(m, e); },
+    render: function () { if (S && !typing()) render(); }, myName: function () { return S && S.me ? S.me.name : ''; },
+    // A finished guided workout posts like Log workout: on screen at once, saved in the background, counts toward the week.
+    logWorkout: function (d) {
+      if (!S) return;
+      S.feed.unshift({ id: 'tmp_w' + Date.now(), kind: 'w', pid: S.me.pid, ts: new Date().toISOString(), date: d.date, source: 'app', activity: d.type, minutes: d.minutes, strain: null,
+        effort: d.effort, note: d.note, ok: d.minutes >= S.rules.minTime, editedAt: '', canDelete: false, canEdit: '', reacts: {}, firedBy: [], fires: 0, fired: false, comments: [], pending: true });
+      queue('logWorkout', d, function () { toast('The workout was saved in your program, but not posted. Try Log workout.', true); });
+      closeAll(); ui.tab = 'feed'; render(); view.scrollTop = 0;
+    }
+  };
 
   // ---------- instant saves ----------
   // Fires, reactions, comments, wall posts and workouts show on screen right away and are sent in the background,
@@ -529,10 +544,18 @@ h2.h{font-size:18px}
       '<div class="stats"><div class="stat"><span>Time</span><b>' + it.minutes + 'm</b></div>' +
       '<div class="stat"><span>' + second[0] + '</span><b style="color:var(--lime)">' + esc(second[1]) + '</b></div>' +
       '<div class="stat"><span>Week</span><b>' + weekCount(it.pid) + '/' + S.rules.minDays + '</b></div></div>') +
-      wDetailHTML(it) +
+      wDetailHTML(it) + progHTML(it) +
       (it.note ? '<p style="color:var(--soft)">' + esc(it.note) + '</p>' : '') + photosHTML(it) +
       (!it.ok ? '<p class="sub">Does not count toward the week (under ' + S.rules.minTime + ' min' + (it.source === 'whoop' ? ' or strain ' + S.rules.minEffort : '') + ').</p>' : '') +
       actions(it) + '</article>';
+  }
+  // A guided workout from the program: the session and how many cards were done, with every card's result one tap away.
+  function progHTML(it) {
+    var P = it.prog; if (!P) return '';
+    var lines = P.lines || [], done = lines.filter(function (l) { return !/^(Skipped|Not done)/.test(l.r); }).length, open = !!ui.open['pg' + it.id];
+    return '<div class="col" style="gap:6px"><div class="row between"><span style="font-size:14px"><b>' + esc(P.name) + '</b> <span class="sub">\u00b7 ' + done + ' of ' + lines.length + ' done</span></span>' +
+      '<button class="link" style="font-size:13px" data-a="progToggle" data-id="' + esc(it.id) + '">' + (open ? 'Hide' : 'Details') + '</button></div>' +
+      (open ? '<div class="list">' + lines.map(function (l) { return '<div style="flex-direction:column;align-items:stretch;gap:1px"><b style="font-size:14px">' + esc(l.t) + '</b><span class="sub" style="font-size:13px">' + esc(l.r) + '</span></div>'; }).join('') + '</div>' : '') + '</div>';
   }
   // Photos on workout posts: Drive thumbnails (or the phone's own copy while it uploads).
   function photoSrc(ph, w) { return ph.src || 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(ph.fileId) + '&sz=w' + (w || 800); }
@@ -606,6 +629,7 @@ h2.h{font-size:18px}
   }
   function viewFeed() {
     var h = oweCard();
+    if (S.me.prog && window.WAGProg) h += WAGProg.feedCard();   // a workout in progress, or today's planned sessions (only you see these)
     if (S.me.whoop === 'reconnect') h += '<div class="banner">Your WHOOP got disconnected. Your past workouts are safe. <button class="link" data-a="connect">Reconnect WHOOP</button></div>';
     h += '<div class="row" style="flex-wrap:wrap">' + ['all', 'workouts', 'callouts', 'badges'].map(function (f) { return '<button class="pill' + (ui.filter === f ? ' on' : '') + '" data-a="filter" data-id="' + f + '">' + nice(f) + '</button>'; }).join('') + '</div>';
     if (ui.filter === 'badges') return h + badgeBoard(true);
@@ -1254,6 +1278,7 @@ h2.h{font-size:18px}
       '<p class="sub">' + (S.me.whoop === 'connected' ? 'Your WHOOP workouts post on their own, about once an hour.' : 'Connect WHOOP and your workouts post on their own. No WHOOP? Just use Log workout, or keep texting.') + '</p>' +
       (S.me.whoop === 'connected' ? '' : '<button class="btn" data-a="connect">' + (S.me.whoop === 'reconnect' ? 'Reconnect WHOOP' : 'Connect WHOOP') + '</button>') + '</section>';
     h += stravaCard();
+    if (S.me.prog && window.WAGProg) h += WAGProg.meBox();
     h += pushCard();
     if (S.me.admin) h += '<section class="card col" style="gap:10px"><div class="row between"><b>Admin</b><span class="sub" style="font-size:12px">Only you see this</span></div><button class="btn ghost" data-a="admin">Open admin</button></section>';
     h += '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
@@ -1487,6 +1512,8 @@ h2.h{font-size:18px}
     var open = ui.stack.length > 0;
     var showFab = !open && (ui.tab === 'feed' || ui.tab === 'tracker') && S.week.current >= 1;
     document.getElementById('fab').style.display = showFab ? 'flex' : 'none';
+    document.getElementById('fabProg').style.display = S.me.prog && window.WAGProg ? '' : 'none';
+    if (S.me.prog && window.WAGProg && !ui.progInit) { ui.progInit = true; WAGProg.init(); }
     if (!showFab) setFab(false);
     // While a full-screen page is open the tab underneath is not drawn, so there is only ever one copy of each post on the page.
     view.innerHTML = open ? '' : { feed: viewFeed, tracker: viewTracker, bets: viewBets, challenges: viewChallenges, me: viewMe }[ui.tab]();
@@ -1569,6 +1596,8 @@ h2.h{font-size:18px}
     fabMenu: function () { setFab(!document.body.classList.contains('fabon')); },
     fabClose: function () { setFab(false); },
     fabBet: function () { setFab(false); ACT.betNew(); },
+    fabProg: function () { setFab(false); if (window.WAGProg) WAGProg.startPicker(); },
+    progToggle: function (id) { ui.open['pg' + id] = !ui.open['pg' + id]; render(); },
     openLog: function () { setFab(false); ui.log = freshLog(); pushSheet({ t: 'log' }); },
     openPost: function () { setFab(false); ui.post = { text: '', photo: '' }; pushSheet({ t: 'post' }); },
     postPhoto: function () {
@@ -2056,6 +2085,8 @@ h2.h{font-size:18px}
   start();
 })();
 </script>
+<script src="parser.js"></script>
+<script src="prog.js"></script>
 </body>
 </html>
 

@@ -1,7 +1,7 @@
 // BC Dads WAG service worker: opens the app instantly from the phone's copy, and moves phones onto new versions quickly.
 importScripts('version.js', 'config.js');
 const VERSION = 'bcd-v' + self.APP_VERSION;
-const SHELL = ['./', 'index.html', 'version.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
+const SHELL = ['./', 'index.html', 'version.js', 'config.js', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png', 'parser.js', 'prog.js', 'prog.css'];
 
 // Push notifications: Firebase shows a notification sent with a "notification" payload, even when the app is closed.
 if (self.FIREBASE_CONFIG && self.FIREBASE_CONFIG.apiKey) {
