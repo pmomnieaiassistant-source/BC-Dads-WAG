@@ -1312,7 +1312,7 @@ h2.h{font-size:18px}
   }
   function easyOffSheet() {
     return sheetWrap('Easy mode is off', '<div class="col" style="gap:14px;min-height:40vh;justify-content:center;text-align:center"><p style="font-size:18px">Easy mode is off.</p><p class="sub">You can turn it back on any time in Settings, under Me.</p></div>',
-      '<button class="btn" data-a="easyClose">OK</button>');
+      '<button class="btn" data-a="easyOffOk">OK</button>');
   }
   // Easy mode: the splash shows on opening the app, and again when the phone comes back to the app after a few minutes away.
   // Skipped once a workout is logged today, or while another screen is open. Returns true when it was shown.
@@ -1739,7 +1739,12 @@ h2.h{font-size:18px}
     },
     easyOff: function () {
       S.me.easy = false; closeAll(); pushSheet({ t: 'easyoff' });
-      api('easySet', { on: 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = true; toast('Could not turn it off. Try again in Settings.', true); } });
+      ui.easyOffP = api('easySet', { on: 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = true; toast('Could not turn it off. Try again in Settings.', true); } });
+    },
+    // OK on the confirm: wait for the save to land, then reload so everything updates.
+    easyOffOk: function () {
+      ui.easyOpen = false;
+      (ui.easyOffP || Promise.resolve()).then(function () { location.reload(); });
     },
     easyClose: function () { closeAll(); render(); easyDone(); },
     easyLog: function () {
