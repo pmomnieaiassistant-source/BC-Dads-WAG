@@ -151,7 +151,16 @@
   const cap1 = t => t.charAt(0).toUpperCase() + t.slice(1);
   const summaryOf = (s, p) => cap1((s.summary || '').trim() || autoSummary(p || parsed(s)));
   /** "Basic kettlebell routine | ~30 min" */
-  const sesMeta = (s, p) => { p = p || parsed(s); return `${esc(summaryOf(s, p))} | ~${estMin(p)} min`; };
+  // Minutes: the AI's estimate saved with the session, else worked out from the sets and timers.
+  const minsOf = (s, p) => +s.minutes > 0 ? +s.minutes : estMin(p || parsed(s));
+  const sesMeta = (s, p) => { p = p || parsed(s); return `${esc(summaryOf(s, p))} | ~${minsOf(s, p)} min`; };
+  /** Card details from the AI (name, summary, minutes, tags) for session text already in the format. Null without the AI. */
+  async function describe(text) {
+    if (!HAS_AI) return null;
+    const j = await W().api('progImport', { text, describe: true }, true);
+    if (!j || j.noAi) { if (j && j.noAi) HAS_AI = false; return null; }
+    return j.sessions || null;
+  }
   function estMin(p) {
     let sec = 0;
     allCards(p).forEach(({ c }) => {
@@ -506,7 +515,7 @@
     const r = await ask({ title: 'Duplicate this session?', body: 'Makes a new session of your own to change. Its history and comments start fresh.', input: { value: s.name + ' (my version)' }, buttons: [{ label: 'Duplicate and edit', v: 'ok' }] });
     if (!r) return;
     const nid = uid();
-    await write({ t: 'Sessions', row: { id: nid, name: r.text || s.name + ' (my version)', summary: s.summary || '', tags: (s.tags || []).slice(), text: s.text, rating: 0, created: Date.now(), from: id } });
+    await write({ t: 'Sessions', row: { id: nid, name: r.text || s.name + ' (my version)', summary: s.summary || '', minutes: +s.minutes || 0, tags: (s.tags || []).slice(), text: s.text, rating: 0, created: Date.now(), from: id } });
     OV.filter(o => o.sid === id).forEach(o => closeOv(o)); sesEditor(nid);
   };
   A.sesDel = async id => {
@@ -582,8 +591,16 @@
     if (!name) return toast('Give the session a name');
     if (r.sessions.length > 1) return toast('This text has several sessions. Use Import instead.');
     const old = id ? byId('Sessions', id) : null;
-    write({ t: 'Sessions', row: Object.assign({}, old || { id: uid(), created: Date.now(), rating: 0, comments: [] }, { name, summary: st.summary.trim().slice(0, 80), tags: st.tags.split(',').map(x => x.trim()).filter(Boolean), text: st.text }) });
+    const row = Object.assign({}, old || { id: uid(), created: Date.now(), rating: 0, comments: [] }, { name, summary: st.summary.trim().slice(0, 80), tags: st.tags.split(',').map(x => x.trim()).filter(Boolean), text: st.text });
+    const textChanged = !old || old.text !== st.text, ownSummary = !!old && st.summary.trim() !== (old.summary || '').trim();
+    if (textChanged) row.minutes = 0;   // until the AI re-estimates it
+    write({ t: 'Sessions', row });
     closeOv(o); toast('Saved');
+    if (textChanged && HAS_AI) describe('# ' + name + '\n' + st.text).then(ds => {
+      const d = (ds || [])[0], cur = byId('Sessions', row.id);
+      if (!d || !cur || cur.text !== row.text) return;
+      write({ t: 'Sessions', row: Object.assign({}, cur, { minutes: +d.minutes || 0, summary: ownSummary || !d.summary ? cur.summary : d.summary, tags: cur.tags && cur.tags.length ? cur.tags : d.tags || [] }) });
+    });
   };
 
   // ----- import: paste anything, the AI writes it in the session format, preview, save -----
@@ -601,7 +618,7 @@
         const r = window.MHParse.parse(st.text);
         return `<div class="fbar"><button class="btn ghost sm" data-pa="impBack">Back</button><div class="t">Preview</div><button class="btn sm" data-pa="impSave">Save ${r.sessions.length}</button></div>
           <div class="fbody">${st.note ? `<div class="hint" style="margin-top:0">${esc(st.note)}</div>` : ''}
-          ${r.sessions.map((s, i) => `<div class="card"><div class="fmt">Session ${i + 1}</div><h3 style="margin-top:4px">${esc(s.name || 'Untitled session')}</h3><div class="small muted">${esc(cap1((st.summaries || [])[i] || autoSummary(s)))} | ~${estMin(s)} min</div>
+          ${r.sessions.map((s, i) => `<div class="card"><div class="fmt">Session ${i + 1}</div><h3 style="margin-top:4px">${esc(s.name || 'Untitled session')}</h3>${(d => `<div class="small muted">${esc(cap1(d.summary || autoSummary(s)))} | ~${d.minutes || estMin(s)} min</div>${(d.tags || s.tags || []).length ? `<div class="chips" style="margin-top:8px">${(d.tags || s.tags).map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}`)((st.details || [])[i] || {})}
             ${s.warnings.length ? `<div class="hint warn">Not understood (kept as notes):<br>${s.warnings.map(w => `Line ${w.line}: “${esc(w.text)}”`).join('<br>')}</div>` : ''}
             ${sessionBody(s)}</div>`).join('') || '<div class="empty">Nothing found to import.</div>'}
           <div class="btns"><button class="btn gray sm" data-pa="impEdit">Edit the text</button></div>
@@ -631,16 +648,17 @@
   const FSECS = ['Warm-up', 'Main', 'Conditioning', 'Cool-down'];
   const newRow = () => ({ q: '', n: '', l: '' });
   const newBlock = (type = 'sets', sec = 'Main') => ({ type, sec, a: '', b: '', c: '', rows: [newRow()] });
-  function newForm() { return { name: '', summary: '', tags: '', blocks: [newBlock()] }; }
+  function newForm() { return { name: '', blocks: [newBlock()] }; }
   function formSet(f, key, val) {
     const k = key.split('.');
-    if (k[0] === 'name' || k[0] === 'tags' || k[0] === 'summary') f[k[0]] = val;
+    if (k[0] === 'name') f.name = val;
     else if (k.length === 2) f.blocks[+k[0]][k[1]] = val;
     else f.blocks[+k[0]].rows[+k[1]][k[2]] = val;
   }
   function formHTML(f) {
     const inp = (key, val, ph, extra = '') => `<input data-ff="${key}" value="${esc(val)}" placeholder="${esc(ph)}" ${extra}>`;
-    return `<div class="lbl">Session</div>${inp('name', f.name, 'Name, e.g. Leg day')}<div style="margin-top:8px">${inp('summary', f.summary, 'Short description (optional), e.g. basic kettlebell routine')}</div><div style="margin-top:8px">${inp('tags', f.tags, 'Tags (optional), e.g. legs, strength')}</div>
+    return `<div class="lbl">Session</div>${inp('name', f.name, HAS_AI ? 'Name (optional: the AI can name it)' : 'Name, e.g. Leg day')}
+      ${HAS_AI ? '<div class="small muted" style="margin-top:6px">The AI adds the description, time estimate and tags when you preview.</div>' : ''}
       ${f.blocks.map((b, i) => {
         const T = FTYPES[b.type];
         return `<div class="card" style="margin-top:12px"><div class="row" style="gap:8px">
@@ -687,15 +705,21 @@
   A.fbDel = (i, el) => { const o = ovOf(el), bl = o.st.form.blocks; bl.splice(+i, 1); if (!bl.length) bl.push(newBlock()); o.redraw(); };
   A.fbRow = (i, el) => { const o = ovOf(el); o.st.form.blocks[+i].rows.push(newRow()); o.redraw(); };
   A.fbRowDel = (k, el) => { const o = ovOf(el), [i, j] = k.split('.').map(Number); o.st.form.blocks[i].rows.splice(j, 1); o.redraw(); };
-  A.formBuild = (v, el) => {
+  A.formBuild = async (v, el) => {
     const o = ovOf(el), st = o.st, f = st.form;
-    if (!f.name.trim()) return toast('Give the session a name');
+    if (!f.name.trim() && !HAS_AI) return toast('Give the session a name');
     const body = formText(f);
     if (!body) return toast('Add at least one movement');
-    const tags = f.tags.split(',').map(x => x.trim()).filter(Boolean);
-    st.text = '# ' + f.name.trim() + '\n' + (tags.length ? 'tags: ' + tags.join(', ') + '\n' : '') + body;
-    st.summaries = [f.summary.trim()];
-    st.note = ''; st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
+    if (o.busy) return; o.busy = true;
+    let details = null;
+    try { if (HAS_AI) { toast('Writing the description…'); details = await describe((f.name.trim() ? '# ' + f.name.trim() + '\n' : '') + body); } } finally { o.busy = false; }
+    const d = (details || [])[0] || {};
+    const name = f.name.trim() || d.name || '';
+    if (!name) return toast('Give the session a name');
+    st.text = '# ' + name + '\n' + body;
+    st.details = [d];
+    st.note = HAS_AI && !details ? 'The description could not be written right now; a simple one is shown.' : '';
+    st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
   };
   A.impBuild = async (v, el) => {
     const o = ovOf(el), st = o.st;
@@ -705,7 +729,7 @@
     const j = await W().api('progImport', { text: st.raw });
     if (!j) return;
     if (j.noAi) { HAS_AI = false; st.text = st.raw; st.note = 'The AI is not set up, so this was read as written.'; }
-    else { st.text = j.text; st.note = j.note || ''; st.summaries = j.summaries || []; }
+    else { st.text = j.text; st.note = j.note || ''; st.details = j.sessions || []; }
     st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
   };
   A.impBack = (v, el) => { const o = ovOf(el); o.st.step = 'paste'; o.redraw(); };
@@ -729,7 +753,9 @@
       const k = sessionKey(textOnly);
       if (mk.has(k)) { same++; return; }   // the group already has this one: one session, one history
       mk.add(k);
-      ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || 'Imported session ' + (i + 1), summary: String((o.st.summaries || [])[i] || '').slice(0, 80), tags: ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+      const d = (o.st.details || [])[i] || {};
+      ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || d.name || 'Imported session ' + (i + 1), summary: String(d.summary || '').slice(0, 80), minutes: +d.minutes || 0,
+        tags: (d.tags && d.tags.length ? d.tags : ps.tags) || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
     });
     if (!ops.length && !same) return toast('Nothing to save');
     if (ops.length) write(ops);
@@ -764,7 +790,7 @@
     const s = sesById(x);
     if (!s) return '';
     const st = d ? dayStatus(d, x) : '';
-    return `<div class="pitem ${st} tap" ${attrs}><span class="bar"></span><div class="grow"><div class="n ell">${esc(s.name)}</div><div class="m">${estMin(parsed(s))} min${st === 'done' ? ' · done' : ''}</div></div>${st === 'done' ? `<span style="color:var(--green)">${ic('check', 20)}</span>` : ic('chev', 18)}</div>`;
+    return `<div class="pitem ${st} tap" ${attrs}><span class="bar"></span><div class="grow"><div class="n ell">${esc(s.name)}</div><div class="m">~${minsOf(s)} min${st === 'done' ? ' · done' : ''}</div></div>${st === 'done' ? `<span style="color:var(--green)">${ic('check', 20)}</span>` : ic('chev', 18)}</div>`;
   }
   function vBlocks() {
     return `<div class="small muted" style="margin:14px 2px 0">A block is a reusable week of sessions. Fill planner weeks with it; linked weeks change when the block changes.</div>

@@ -125,19 +125,33 @@ function progWrite_(me, req, settings) {
 }
 
 // Any text in, session-format text out (checked and previewed by the app before anything is saved).
+// Two jobs, one call each:
+//  import (default): any text in, the session format out, plus the card details for each session.
+//  describe (req.describe): a session already in the format (the form builder, an edited session): only the card details.
+// Card details per session, in "#" order: name, summary (3 to 6 words), minutes (realistic total), tags.
+var PROG_DETAILS_SCHEMA = { type: 'array', items: { type: 'object', properties: {
+  name: { type: 'string' }, summary: { type: 'string' }, minutes: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } },
+  required: ['name', 'summary', 'minutes', 'tags'], additionalProperties: false } };
+var PROG_DETAILS_RULES = '"sessions" has one entry per session, in the same order as the "#" headings: "name" (the heading, or a short name if there is none), ' +
+  '"summary" (a plain 3 to 6 word description for a list, e.g. "basic kettlebell routine", "heavy squat day with EMOM finisher"), ' +
+  '"minutes" (a realistic estimate of the whole session in minutes, counting warm-up, sets, rest and transitions), ' +
+  '"tags" (2 to 4 short lowercase tags, e.g. "kettlebell", "legs", "conditioning").';
 function progImport_(me, req, settings) {
-  var key = scrubKey_(), text = str_(req.text);
+  var key = scrubKey_(), text = str_(req.text), describe = !!req.describe;
   if (!key) return { ok: true, noAi: true };
-  if (text.length < 3) throw new Error('Paste a workout first.');
+  if (text.length < 3) throw new Error(describe ? 'Add at least one movement.' : 'Paste a workout first.');
   if (text.length > 20000) throw new Error('That is too long. Paste one program at a time.');
-  var cache = CacheService.getScriptCache(), ck = 'progimp_' + me.pid + '_' + todayIso_(settings.timezone || 'America/New_York'), n = parseInt(cache.get(ck) || '0', 10);
-  if (n >= PROG_IMPORTS_PER_DAY) throw new Error('That is the limit for today. Try again tomorrow.');
+  var cache = CacheService.getScriptCache(), ck = 'progimp_' + (describe ? 'd_' : '') + me.pid + '_' + todayIso_(settings.timezone || 'America/New_York'), n = parseInt(cache.get(ck) || '0', 10);
+  if (n >= PROG_IMPORTS_PER_DAY * (describe ? 3 : 1)) throw new Error('That is the limit for today. Try again tomorrow.');
   cache.put(ck, String(n + 1), 86400);
+  var schema = describe
+    ? { type: 'object', properties: { sessions: PROG_DETAILS_SCHEMA }, required: ['sessions'], additionalProperties: false }
+    : { type: 'object', properties: { text: { type: 'string' }, sessions: PROG_DETAILS_SCHEMA, note: { type: 'string' } }, required: ['text', 'sessions', 'note'], additionalProperties: false };
   var body = {
-    model: str_(settings.program_model) || 'claude-opus-5-5', max_tokens: 16000,
-    system: PROG_SYNTAX + '\n\nReturn JSON: "text" is the formatted sessions (one "#" heading per session, never a code fence), "summaries" is one short plain description per session in the same order (3 to 6 words, e.g. "basic kettlebell routine", "heavy squat day with EMOM finisher"), "note" is one short sentence about anything you had to guess, or empty.',
-    messages: [{ role: 'user', content: 'Rewrite this workout in the session format:\n\n' + text }],
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema: { type: 'object', properties: { text: { type: 'string' }, summaries: { type: 'array', items: { type: 'string' } }, note: { type: 'string' } }, required: ['text', 'summaries', 'note'], additionalProperties: false } } }
+    model: str_(settings.program_model) || 'claude-opus-5-5', max_tokens: describe ? 2000 : 16000,
+    system: PROG_SYNTAX + '\n\nReturn JSON. ' + (describe ? '' : '"text" is the formatted sessions (one "#" heading per session, never a code fence). "note" is one short sentence about anything you had to guess, or empty. ') + PROG_DETAILS_RULES,
+    messages: [{ role: 'user', content: (describe ? 'Describe this session (already in the session format):\n\n' : 'Rewrite this workout in the session format:\n\n') + text }],
+    output_config: { effort: describe ? 'low' : 'medium', format: { type: 'json_schema', schema: schema } }
   };
   var r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(body) });
@@ -146,8 +160,14 @@ function progImport_(me, req, settings) {
   if (j.stop_reason === 'refusal') throw new Error('The AI would not read that one.');
   var blk = (j.content || []).filter(function(b) { return b.type === 'text'; })[0], out = null;
   try { out = JSON.parse(blk.text); } catch (e) {}
-  if (!out || !str_(out.text)) throw new Error('The AI did not return a workout. Try pasting it again.');
-  return { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note), summaries: (out.summaries || []).map(function(x) { return str_(x).slice(0, 80); }) };
+  if (!out || (!describe && !str_(out.text))) throw new Error('The AI did not return a workout. Try again.');
+  var sessions = (out.sessions || []).map(function(x) {
+    var m = parseInt(x.minutes, 10);
+    return { name: str_(x.name).slice(0, 80), summary: str_(x.summary).slice(0, 80), minutes: m > 0 && m < 600 ? m : 0,
+      tags: (x.tags || []).map(function(t) { return str_(t).toLowerCase().slice(0, 24); }).filter(String).slice(0, 4) };
+  });
+  return describe ? { ok: true, sessions: sessions }
+    : { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note), sessions: sessions };
 }
 
 // Guided workouts in the feed: the session name and one line per card, from the log saved when it was finished.
