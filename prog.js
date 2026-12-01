@@ -1294,7 +1294,7 @@
         const T = today(), planned = FL().program ? planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done') : [];
         const list = library(q);
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="${back ? 'Back' : 'Close'}">${ic(back ? 'back' : 'close')}</button><div class="t">New session</div><span style="width:40px"></span></div>
-          <div class="fbody"><div class="hint" style="margin-top:0">Work out now: it times you, walks you through it and logs it when you finish.</div>
+          <div class="fbody">
           ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(sesById(id), 'pkStart', id)).join('')}` : ''}
           <div class="lbl">${planned.length ? 'Or pick another' : 'Pick a session'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
           ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Add some from Sessions on the Me tab.</div>'}
