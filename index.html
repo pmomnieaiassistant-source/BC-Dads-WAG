@@ -1081,6 +1081,8 @@ h2.h{font-size:18px}
     var used = n - cnt('never'), wk = rows.filter(function (r) { return r.days7 > 0; }).length;
     var h = '<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="stat"><span>Have used the app</span><b>' + used + ' of ' + n + '</b></div><div class="stat"><span>Used it this week</span><b>' + wk + '</b></div>' +
       '<div class="stat"><span>Never used it</span><b class="' + (cnt('never') ? 'neg' : '') + '">' + cnt('never') + '</b></div><div class="stat"><span>Back to texting</span><b style="color:' + (cnt('texting') ? 'var(--orange)' : 'inherit') + '">' + cnt('texting') + '</b></div></div>';
+    var nEasy = rows.filter(function (r) { return r.easy; }).length;
+    h += '<p class="sub" style="font-size:13px">On easy mode: <b>' + nEasy + ' of ' + n + '</b>' + (nEasy ? ' (' + rows.filter(function (r) { return r.easy; }).map(function (r) { return esc(r.name); }).join(', ') + ')' : '') + '</p>';
     var order = { texting: 0, never: 1, lapsed: 2, active: 3 };
     rows.sort(function (a, b) { return order[a.status] - order[b.status] || (b.last || '').localeCompare(a.last || '') || a.name.localeCompare(b.name); });
     h += rows.map(function (r) {
@@ -1094,7 +1096,8 @@ h2.h{font-size:18px}
       if (r.status === 'texting') lines.push('<span style="color:var(--orange)">Used the app, but texted a workout after the last time he opened it.</span>');
       if (r.whoop === 'reconnect') lines.push('<span class="neg">WHOOP disconnected.</span>');
       return '<article class="card col" style="gap:6px"><div class="row between">' + nameBtn(r.pid) + '<span class="tag u-' + r.status + '">' + U_LABEL[r.status] + '</span></div>' +
-        lines.map(function (l) { return '<span class="sub" style="font-size:13px">' + (l.indexOf('<span') === 0 ? l : esc(l)) + '</span>'; }).join('') + '</article>';
+        lines.map(function (l) { return '<span class="sub" style="font-size:13px">' + (l.indexOf('<span') === 0 ? l : esc(l)) + '</span>'; }).join('') +
+        '<div class="row between" style="margin-top:4px"><span class="sub" style="font-size:13px">Easy mode</span><button class="pill' + (r.easy ? ' lime' : '') + '" data-a="admEasy" data-id="' + esc(r.pid) + '" aria-pressed="' + !!r.easy + '">' + (r.easy ? 'On' : 'Off') + '</button></div></article>';
     }).join('');
     h += '<p class="sub" style="font-size:12px">"Used the app" counts opening it and anything done in it (comments, reactions, posts, workouts logged in the app, bets, photos). Visit counts started today; days used include past activity.</p>';
     return sheetWrap('Usage', h, '');
@@ -1733,6 +1736,11 @@ h2.h{font-size:18px}
     newsHide: function () { var u = (ui.news || [])[0]; if (u) { u.hidden = true; api('updateHide', { id: u.id }, true); } ACT.newsNext(); },
     newsAll: function () { pushSheet({ t: 'newsAll' }); },
     connections: function () { pushSheet({ t: 'connections' }); },
+    admEasy: function (id) {
+      var r = ((ui.adm && ui.adm.usage) || []).filter(function (x) { return x.pid === id; })[0]; if (!r) return;
+      var on = !r.easy; r.easy = on; renderSheet();
+      api('adminEasy', { pid: id, on: on ? 'TRUE' : 'FALSE' }, true).then(function (j) { if (!j) { r.easy = !on; renderSheet(); toast('Could not save that.', true); } });
+    },
     easyToggle: function () {
       var on = !S.me.easy; S.me.easy = on; renderSheet(); render();
       api('easySet', { on: on ? 'TRUE' : 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = !on; renderSheet(); render(); toast('Could not save that.', true); } });

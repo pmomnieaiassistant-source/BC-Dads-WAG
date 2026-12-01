@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.14';
+var V7_VERSION = '10.23';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1197,7 +1197,7 @@ function handleApi_(req) {
   if (action === 'progState' || action === 'progWrite' || action === 'progImport' || action === 'progPlan') return progApi_(me, action, req);
 
   // Small actions that never touch the tracker data: no recalculation, quick answer.
-  var LIGHT = { adminSet: apiAdminSet_, adminWeeksOff: apiAdminWeeksOff_, adminPersonAdd: apiAdminPersonAdd_, adminPersonSet: apiAdminPersonSet_, adminEditPost: apiAdminEditPost_, updateHide: apiUpdateHide_, pushToken: apiPushToken_, pushPrefs: apiPushPrefs_, pushTest: apiPushTest_, feedback: apiFeedback_, hidePost: apiHidePost_, unhidePosts: apiHidePost_, stravaOff: apiStravaOff_, easySet: apiEasySet_ };
+  var LIGHT = { adminSet: apiAdminSet_, adminWeeksOff: apiAdminWeeksOff_, adminPersonAdd: apiAdminPersonAdd_, adminPersonSet: apiAdminPersonSet_, adminEditPost: apiAdminEditPost_, updateHide: apiUpdateHide_, pushToken: apiPushToken_, pushPrefs: apiPushPrefs_, pushTest: apiPushTest_, feedback: apiFeedback_, hidePost: apiHidePost_, unhidePosts: apiHidePost_, stravaOff: apiStravaOff_, easySet: apiEasySet_, adminEasy: apiAdminEasy_ };
   if (LIGHT[action]) {
     var lk = LockService.getScriptLock();
     if (!lk.tryLock(25000)) return { ok: false, error: 'The tracker is busy for a moment. Try again.' };
@@ -1323,6 +1323,14 @@ function easyOn_(me, settings) {
   if (own === 'off') return false;
   var who = str_(settings.easy_default);
   return /^(all|everyone)$/i.test(who) || who.split(',').map(function(x) { return str_(x).toLowerCase(); }).indexOf(str_(me.pid).toLowerCase()) !== -1;
+}
+// Admin: switch easy mode on or off for anyone (Usage).
+function apiAdminEasy_(me, req) {
+  if (!isAdmin_(me, readSettings_())) throw new Error('Only the admin can do that.');
+  var pid = str_(req.pid);
+  if (!readPeople_().some(function(p) { return p.pid === pid; })) throw new Error('Unknown person.');
+  setSetting_(pid + '|easy', isTrue_(req.on) ? 'on' : 'off');
+  return '';
 }
 function apiEasySet_(me, req) {
   setSetting_(me.pid + '|easy', isTrue_(req.on) ? 'on' : 'off');
@@ -1522,7 +1530,7 @@ function buildUsage_(ctx) {
     var s = src[p.pid] || { app: 0, whoop: 0, text: 0, lastText: '', lastAppLog: '' };
     var status = isNaN(last) ? 'never' : (s.lastText && s.lastText > lastDay ? 'texting' : (last >= d7 ? 'active' : 'lapsed'));
     return {
-      pid: p.pid, name: p.name, active: p.active, hasLink: !!p.key, whoop: whoopStatus_(p.pid), status: status,
+      pid: p.pid, name: p.name, active: p.active, hasLink: !!p.key, whoop: whoopStatus_(p.pid), easy: easyOn_(p, ctx.settings), status: status,
       last: isNaN(last) ? '' : new Date(last).toISOString(), first: isNaN(first) ? '' : new Date(first).toISOString(),
       days7: dayList.filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= d7; }).length,
       days30: dayList.filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= d30; }).length,
