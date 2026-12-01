@@ -1739,12 +1739,16 @@ h2.h{font-size:18px}
     },
     easyOff: function () {
       S.me.easy = false; closeAll(); pushSheet({ t: 'easyoff' });
-      ui.easyOffP = api('easySet', { on: 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = true; toast('Could not turn it off. Try again in Settings.', true); } });
+      // Save it, then refresh everything from the server while the confirm is showing, so the app behind it is already up to date.
+      ui.easyOffP = api('easySet', { on: 'FALSE' }, true).then(function (j) {
+        if (!j) { S.me.easy = true; toast('Could not turn it off. Try again in Settings.', true); return; }
+        return refresh(true);
+      });
     },
-    // OK on the confirm: wait for the save to land, then reload so everything updates.
+    // OK on the confirm: the app behind it has already refreshed, so just show it.
     easyOffOk: function () {
       ui.easyOpen = false;
-      (ui.easyOffP || Promise.resolve()).then(function () { location.reload(); });
+      (ui.easyOffP || Promise.resolve()).then(function () { closeAll(); render(); showNews(); });
     },
     easyClose: function () { closeAll(); render(); easyDone(); },
     easyLog: function () {
