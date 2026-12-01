@@ -1374,6 +1374,7 @@ h2.h{font-size:18px}
   }
   function showNews() {
     if (ui.newsDone || !S || !S.updates) return;
+    if (S.me.easy) return;   // easy mode: no splash screens but the one big button (messages stay under Me, What's new)
     ui.newsDone = true;
     ui.news = S.updates.filter(function (u) { return !u.hidden; });
     if (ui.news.length && !ui.stack.length) pushSheet({ t: 'news' });
