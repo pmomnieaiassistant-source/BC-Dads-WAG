@@ -1283,26 +1283,30 @@
   // ENTRY POINTS (the + menu, the Me tab, the feed)
   // =====================================================================
   // "New session" in Log workout: today's planned sessions first (when the Planner is on), then the library, then a quick session.
-  function startPicker() {
+  // back: opened from Log a workout, which stays open underneath; the back arrow returns to it.
+  function startPicker({ back = false } = {}) {
     if (ACT) return openActive();
     if (!LOADED) load();
     let q = '';
     const o = openOv({
+      full: true,
       render: () => {
         const T = today(), planned = FL().program ? planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done') : [];
         const list = library(q);
-        return `<h2>New session</h2><div class="small muted" style="margin-top:-4px">Work out now: it times you, walks you through it and logs it when you finish.</div>
+        return `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="${back ? 'Back' : 'Close'}">${ic(back ? 'back' : 'close')}</button><div class="t">New session</div><span style="width:40px"></span></div>
+          <div class="fbody"><div class="hint" style="margin-top:0">Work out now: it times you, walks you through it and logs it when you finish.</div>
           ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(sesById(id), 'pkStart', id)).join('')}` : ''}
           <div class="lbl">${planned.length ? 'Or pick another' : 'Pick a session'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
           ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Add some from Sessions on the Me tab.</div>'}
-          <button class="menu-item" data-pa="pkQuick"><span class="grow">Quick session<div class="small muted">Blank: just time it and add notes</div></span>${ic('chev', 18)}</button>`;
+          <button class="menu-item" data-pa="pkQuick"><span class="grow">Quick session<div class="small muted">Blank: just time it and add notes</div></span>${ic('chev', 18)}</button></div>`;
       },
       after: o => { const i = o.box.querySelector('#pgPkQ'); if (i) i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPkQ'); n.focus(); n.setSelectionRange(p, p); }; }
     });
     o.live = true;
   }
-  A.pkStart = (v, el) => { closeOv(ovOf(el)); startWorkout({ sessionId: v }); };
-  A.pkQuick = async (v, el) => { closeOv(ovOf(el)); const r = await ask({ title: 'Quick session', input: { ph: 'Name, e.g. Pickup basketball' }, buttons: [{ label: 'Start', v: 'ok' }] }); if (r) startWorkout({ name: r.text || 'Quick session' }); };
+  const leaveLog = () => { const w = W(); if (w && w.closeSheets) w.closeSheets(); };
+  A.pkStart = (v, el) => { closeOv(ovOf(el)); leaveLog(); startWorkout({ sessionId: v }); };
+  A.pkQuick = async (v, el) => { closeOv(ovOf(el)); leaveLog(); const r = await ask({ title: 'Quick session', input: { ph: 'Name, e.g. Pickup basketball' }, buttons: [{ label: 'Start', v: 'ok' }] }); if (r) startWorkout({ name: r.text || 'Quick session' }); };
   A.openProgram = () => openProgram();
   A.openSessions = () => openSessions();
   A.woResume = () => openActive();
