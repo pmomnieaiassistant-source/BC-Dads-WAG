@@ -420,7 +420,7 @@
           ${sessionBody(p)}
           <div class="sec">History${hist.length ? ` <span>${hist.length}</span>` : ''}</div>
           ${hist.map(h => `<div class="pcard"><div class="row"><b class="grow">${esc(h.name)}</b><span class="small muted">${fmtNum(h.date)}</span></div>
-            <div class="ln">${[h.minutes ? h.minutes + ' min' : '', h.effort].filter(Boolean).join(' · ')}</div>${h.notes ? `<div class="ln" style="color:var(--text)">${esc(h.notes)}</div>` : ''}
+            <div class="ln">${[h.minutes ? h.minutes + ' min' : '', h.effort].filter(Boolean).join(' · ')}${h.strain != null ? ` · <b style="color:var(--lime)">Strain ${(+h.strain).toFixed(1)}</b>` : ''}${h.hr ? ` · avg HR ${h.hr}` : ''}</div>${h.notes ? `<div class="ln" style="color:var(--text)">${esc(h.notes)}</div>` : ''}
             ${(h.lines || []).length ? `<details style="margin-top:4px"><summary class="small" style="color:var(--lime)">What he did</summary>${h.lines.map(l => `<div class="ln"><b style="color:var(--text)">${esc(l.t)}</b> · ${esc(l.r)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="small muted">Nobody has done it yet.</div>'}
           <div class="sec">Comments${thread.length ? ` <span>${thread.length}</span>` : ''}</div>
           ${thread.map(c => `<div class="pcard"><div class="row"><b class="grow">${esc(c.name)}</b><span class="small muted">${esc(W().ago(c.ts))}</span>${c.pid === ME && !c.pending ? `<a class="small" style="color:var(--mute)" data-pa="sesCmDel" data-pv="${esc(id)}|${esc(c.id)}">Delete</a>` : ''}</div>

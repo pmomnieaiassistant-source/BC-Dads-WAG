@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.1';
+var V7_VERSION = '10.2';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -2458,6 +2458,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
         if (ed) { d = d || { avgHr: 0, maxHr: 0, kcal: 0, miles: 0, zones: [], sport: str_(w.activity), minutes: null }; ['miles', 'watts', 'maxWatts', 'output', 'cadence', 'elev'].forEach(function(k) { if (!d[k] && ed[k]) d[k] = ed[k]; }); }
         return d || sd; })(),
       prog: str_(w.prog_id) ? (progMap || (progMap = progFeedMap_()))[str_(w.prog_id)] || null : null,
+      progId: str_(w.prog_id),
       strava: (!!sv && !isWhoopEcho_(sv)) || !!(echo && stravaAddsData_(echo)), whoop: !!ww || src === 'whoop' || !!(sv && isWhoopEcho_(sv)),
       tags: (function() {
         var t = [], whoopHere = src === 'whoop' || !!ww;

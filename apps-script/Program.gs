@@ -59,11 +59,19 @@ function progState_(me) {
     ids[r.id] = true;
     if (r.owner !== me.pid) shared.push({ owner: r.owner, ownerName: people[r.owner] || '', id: r.id, name: r.data.name, tags: r.data.tags || [], text: r.data.text, created: r.data.created || 0 });
   });
+  // WHOOP numbers for each guided workout: the same match the feed makes (the posted workout merged with the WHOOP one).
+  var whoopOf = {};
+  try {
+    feedItems_(me, loadCtx_(), '', 100000).forEach(function(it) {
+      if (it.kind === 'w' && it.progId && it.strain != null) whoopOf[it.progId] = { strain: it.strain, hr: it.detail && it.detail.avgHr || 0 };
+    });
+  } catch (e) { Logger.log('prog whoop: ' + e.message); }
   // History of each session: every finished workout of it, by anyone, newest first.
   rows.forEach(function(r) {
     if (r.tbl !== 'Workouts' || r.data.status !== 'done' || !r.data.sessionId) return;
     (hist[r.data.sessionId] = hist[r.data.sessionId] || []).push({ id: r.id, pid: r.owner, name: people[r.owner] || '', date: str_(r.data.date), end: str_(r.data.end),
-      minutes: r.data.minutes || '', effort: str_(r.data.effort), notes: str_(r.data.notes), lines: (r.data.summary || []).slice(0, 30) });
+      minutes: r.data.minutes || '', effort: str_(r.data.effort), notes: str_(r.data.notes), lines: (r.data.summary || []).slice(0, 30),
+      strain: whoopOf[r.id] ? whoopOf[r.id].strain : null, hr: whoopOf[r.id] ? whoopOf[r.id].hr : 0 });
   });
   Object.keys(hist).forEach(function(k) { hist[k].sort(function(a, b) { return (b.date + b.end).localeCompare(a.date + a.end); }); hist[k] = hist[k].slice(0, 40); });
   // Each session's comment thread (with photos), the same comments system as the feed.
