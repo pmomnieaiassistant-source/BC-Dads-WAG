@@ -212,7 +212,6 @@ h2.h{font-size:18px}
 <div class="fabm" id="fabMenu" aria-hidden="true">
   <button data-a="fabBet"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.5 0-2.5.8-2.5 2s1 1.7 2.5 2 2.5.8 2.5 2-1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6.5v1.5M12 16v1.5"/></svg>Propose side bet</button>
   <button data-a="openPost"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z"/></svg>Post</button>
-  <button data-a="fabProg" id="fabProg" style="display:none"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2.5M9.5 2.5h5"/></svg>Workout session</button>
   <button data-a="openLog"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/></svg>Log workout</button>
 </div>
 <button class="fab" id="fab" data-a="fabMenu" aria-label="New post or workout" aria-expanded="false" style="display:none"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -382,6 +381,7 @@ h2.h{font-size:18px}
   window.WAG = {
     api: function (a, d, q) { return api(a, d, q); }, toast: function (m, e) { toast(m, e); },
     render: function () { if (S && !typing()) render(); }, myName: function () { return S && S.me ? S.me.name : ''; },
+    flags: function () { return { sessions: !!(S && S.me.sessions), program: !!(S && S.me.prog) }; },
     ago: function (ts) { return ago(ts); },
     // Comments (and photo comments) on anything with an id, e.g. a program session ("ses_<id>"): the same system as the feed.
     comment: function (target, text, photo) {
@@ -645,7 +645,7 @@ h2.h{font-size:18px}
   }
   function viewFeed() {
     var h = oweCard();
-    if (S.me.prog && window.WAGProg) h += WAGProg.feedCard();   // a workout in progress, or today's planned sessions (only you see these)
+    if ((S.me.sessions || S.me.prog) && window.WAGProg) h += WAGProg.feedCard();   // a workout in progress, or today's planned sessions (only you see these)
     if (S.me.whoop === 'reconnect') h += '<div class="banner">Your WHOOP got disconnected. Your past workouts are safe. <button class="link" data-a="connect">Reconnect WHOOP</button></div>';
     h += '<div class="row" style="flex-wrap:wrap">' + ['all', 'workouts', 'callouts', 'badges'].map(function (f) { return '<button class="pill' + (ui.filter === f ? ' on' : '') + '" data-a="filter" data-id="' + f + '">' + nice(f) + '</button>'; }).join('') + '</div>';
     if (ui.filter === 'badges') return h + badgeBoard(true);
@@ -1294,7 +1294,7 @@ h2.h{font-size:18px}
       '<p class="sub">' + (S.me.whoop === 'connected' ? 'Your WHOOP workouts post on their own, about once an hour.' : 'Connect WHOOP and your workouts post on their own. No WHOOP? Just use Log workout, or keep texting.') + '</p>' +
       (S.me.whoop === 'connected' ? '' : '<button class="btn" data-a="connect">' + (S.me.whoop === 'reconnect' ? 'Reconnect WHOOP' : 'Connect WHOOP') + '</button>') + '</section>';
     h += stravaCard();
-    if (S.me.prog && window.WAGProg) h += WAGProg.meBox();
+    if (window.WAGProg) h += WAGProg.meBoxes();
     h += pushCard();
     if (S.me.admin) h += '<section class="card col" style="gap:10px"><div class="row between"><b>Admin</b><span class="sub" style="font-size:12px">Only you see this</span></div><button class="btn ghost" data-a="admin">Open admin</button></section>';
     h += '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
@@ -1386,6 +1386,7 @@ h2.h{font-size:18px}
       body += L.who && L.who !== S.me.pid ? '<p class="sub">Editing ' + esc(person(L.who)) + "'s workout for " + esc(dayLabel(L.date)) + '. Nobody is told you changed it.</p>'
         : '<p class="sub">Editing your workout for ' + esc(dayLabel(L.date)) + '. It will be marked as edited.</p>';
     } else {
+      if (S.me.sessions && window.WAGProg) body += '<div class="opts"><button class="opt on" aria-pressed="true">Log what I did</button><button class="opt" data-a="logNewSession">New session</button></div>';
       body += '<div class="col" style="gap:10px"><span class="lab">Day</span>' + opts('date', days.map(function (d) { return { id: d.iso, label: d.today ? 'Today' : d.label }; })) +
         (S.me.admin ? '<div class="row"><button class="opt' + (L.earlier ? ' on' : '') + '" data-a="logEarlier">Earlier day</button>' + (L.earlier ? '<input type="date" class="txt" id="logDate" max="' + esc(S.week.today) + '" value="' + esc(L.dateX || '') + '" style="flex:1">' : '') + '</div>' : '') + '</div>';
       if (dup.length) {
@@ -1528,8 +1529,7 @@ h2.h{font-size:18px}
     var open = ui.stack.length > 0;
     var showFab = !open && (ui.tab === 'feed' || ui.tab === 'tracker') && S.week.current >= 1;
     document.getElementById('fab').style.display = showFab ? 'flex' : 'none';
-    document.getElementById('fabProg').style.display = S.me.prog && window.WAGProg ? '' : 'none';
-    if (S.me.prog && window.WAGProg && !ui.progInit) { ui.progInit = true; WAGProg.init(); }
+    if ((S.me.sessions || S.me.prog) && window.WAGProg && !ui.progInit) { ui.progInit = true; WAGProg.init(); }
     if (!showFab) setFab(false);
     // While a full-screen page is open the tab underneath is not drawn, so there is only ever one copy of each post on the page.
     view.innerHTML = open ? '' : { feed: viewFeed, tracker: viewTracker, bets: viewBets, challenges: viewChallenges, me: viewMe }[ui.tab]();
@@ -1612,7 +1612,7 @@ h2.h{font-size:18px}
     fabMenu: function () { setFab(!document.body.classList.contains('fabon')); },
     fabClose: function () { setFab(false); },
     fabBet: function () { setFab(false); ACT.betNew(); },
-    fabProg: function () { setFab(false); if (window.WAGProg) WAGProg.startPicker(); },
+    logNewSession: function () { closeAll(); render(); if (window.WAGProg) WAGProg.startPicker(); },
     progToggle: function (id) { ui.open['pg' + id] = !ui.open['pg' + id]; render(); },
     openLog: function () { setFab(false); ui.log = freshLog(); pushSheet({ t: 'log' }); },
     openPost: function () { setFab(false); ui.post = { text: '', photo: '' }; pushSheet({ t: 'post' }); },

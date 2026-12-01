@@ -7,18 +7,21 @@
 // and one comment thread with photos (Comments tab, target "ses_<session id>").
 // Import: any pasted text is turned into the session format by Claude (needs ANTHROPIC_API_KEY in Script properties).
 //
-// Who sees it: Settings > program_who = "all", or participant ids (e.g. p001, p005). Blank = the admins only.
+// Who sees it (two switches, so Sessions can go out before the Planner): Settings > sessions_who (the Sessions box and
+// "New session" in Log workout) and program_who (Blocks and the Planner): "all", or participant ids (e.g. p001, p005). Blank = the admins only.
 // Storage: one "Program" tab, one row per record: owner, tbl, id, data (JSON), updated.
 // ================================================================
 
 var PROG_TABLES = ['Sessions', 'Blocks', 'PlanWeeks', 'PlanDays', 'Workouts', 'Maxes', 'Settings'];
 var PROG_IMPORTS_PER_DAY = 25;
 
-function progAllowed_(me, settings) {
-  var who = str_(settings.program_who);
+function whoAllowed_(who, me, settings) {
+  who = str_(who);
   if (/^(all|everyone)$/i.test(who)) return true;
   return csv_(who || settings.admins || DEFAULTS.admins || '').indexOf(str_(me.pid)) !== -1 || (!who && isAdmin_(me, settings));
 }
+function sessionsAllowed_(me, settings) { return whoAllowed_(settings.sessions_who, me, settings); }
+function progAllowed_(me, settings) { return whoAllowed_(settings.program_who, me, settings); }
 
 // Same as the app's sessionKey(): one fingerprint for the same workout text, whoever saved it.
 function progKey_(text) {
@@ -36,7 +39,7 @@ function progRows_() {
 
 function progApi_(me, action, req) {
   var settings = readSettings_();
-  if (!progAllowed_(me, settings)) return { ok: false, error: 'Not available yet.' };
+  if (!sessionsAllowed_(me, settings) && !progAllowed_(me, settings)) return { ok: false, error: 'Not available yet.' };
   try {
     if (action === 'progState') return withReadCache_(function() { return { ok: true, prog: progState_(me) }; });
     if (action === 'progImport') return progImport_(me, req, settings);

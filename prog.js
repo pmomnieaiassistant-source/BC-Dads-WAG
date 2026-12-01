@@ -127,6 +127,12 @@
     const h = (HIST[ses.id] || [])[0];
     return h ? `Last done by <b>${esc(h.name)}</b> on ${fmtNum(h.date)}` : 'Not done yet';
   }
+  // "Done 4 times · McQuade, Boudreau, Paul" for the session cards
+  function doneBy(ses) {
+    const h = HIST[ses.id] || []; if (h.length < 2) return '';
+    const names = [...new Set(h.map(x => x.name))];
+    return `<div class="small muted" style="margin-top:2px">Done ${h.length} times · ${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` +${names.length - 4}` : ''}</div>`;
+  }
   function estMin(p) {
     let sec = 0;
     allCards(p).forEach(({ c }) => {
@@ -346,7 +352,7 @@
           const list = library(q);
           return `<h2>${esc(title)}</h2><input id="pgPickQ" placeholder="Search sessions" value="${esc(q)}" style="margin:8px 0 6px">
             ${rest ? `<button class="menu-item" data-pa="pickRes" data-pv="rest"><span class="grow">Rest day</span></button>` : ''}
-            ${list.map(x => sesRow(x.s, 'pickRes', x.v)).join('') || '<div class="empty">No sessions yet. Open Workout program and import one.</div>'}`;
+            ${list.map(x => sesRow(x.s, 'pickRes', x.v)).join('') || '<div class="empty">No sessions yet. Add some from Sessions on the Me tab.</div>'}`;
         },
         after: o => { const i = o.box.querySelector('#pgPickQ'); i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPickQ'); n.focus(); n.setSelectionRange(p, p); }; },
         onClose: () => { if (!done) res(null); }
@@ -356,23 +362,39 @@
   }
 
   // =====================================================================
-  // PROGRAM SCREEN (Sessions, Blocks, Planner)
+  // SESSIONS SCREEN and PROGRAM SCREEN (Blocks, Planner): two Me-tab boxes, switched on separately
   // =====================================================================
-  let PSUB = LS.get('psub', 'sessions'), PW = mondayOf(today());
+  const FL = () => { const w = W(); return w && w.flags ? w.flags() : { sessions: true, program: true }; };
+  let PSUB = LS.get('psub', 'planner'), PW = mondayOf(today());
+  if (PSUB !== 'blocks' && PSUB !== 'planner') PSUB = 'planner';
   const LIBQ = { q: '' };
+  function openSessions() {
+    if (!LOADED) load();
+    if (OV.some(o => o.sesScreen)) return;
+    return openOv({
+      full: true, live: true, sesScreen: true,
+      render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Close">${ic('close')}</button><div class="t">Sessions</div><button class="ibtn" data-pa="sesMenu" aria-label="Options">${ic('menu')}</button></div>
+        <div class="fbody">${vSessions()}</div>`
+    });
+  }
   function openProgram() {
     if (!LOADED) load();
     if (OV.some(o => o.prog)) return;
     const o = openOv({
       full: true, live: true, prog: true,
-      render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Close">${ic('close')}</button><div class="t">Workout program</div><button class="ibtn" data-pa="progMenu" aria-label="Options">${ic('menu')}</button></div>
-        <div class="fbody"><div class="seg">${[['sessions', 'Sessions'], ['blocks', 'Blocks'], ['planner', 'Planner']].map(([k, l]) => `<button class="${PSUB === k ? 'on' : ''}" data-pa="psub" data-pv="${k}">${l}</button>`).join('')}</div>
-        ${({ sessions: vSessions, blocks: vBlocks, planner: vPlanner })[PSUB]()}</div>`
+      render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Close">${ic('close')}</button><div class="t">Program</div><button class="ibtn" data-pa="progMenu" aria-label="Options">${ic('menu')}</button></div>
+        <div class="fbody"><div class="seg">${[['planner', 'Planner'], ['blocks', 'Blocks']].map(([k, l]) => `<button class="${PSUB === k ? 'on' : ''}" data-pa="psub" data-pv="${k}">${l}</button>`).join('')}</div>
+        ${({ blocks: vBlocks, planner: vPlanner })[PSUB]()}</div>`
     });
     return o;
   }
   A.psub = k => { PSUB = k; LS.set('psub', k); render(); };
-  A.progMenu = () => menu('Workout program', [
+  A.sesMenu = () => menu('Sessions', [
+    { label: 'Your maxes (for % loads)', a: 'maxes' },
+    { label: 'Weights in ' + (UNIT() === 'lb' ? 'kg instead of lb' : 'lb instead of kg'), a: 'unitFlip' },
+    { label: 'Refresh', a: 'reload' }
+  ]);
+  A.progMenu = () => menu('Program', [
     PSUB === 'planner' ? { label: 'Save this week as a block', a: 'saveAsBlock' } : null,
     PSUB === 'planner' && weekRow(PW) ? { label: 'Unlink this week from its block', a: 'unlinkWeek' } : null,
     PSUB === 'planner' ? { label: 'Clear this week', a: 'clearWeek', danger: true } : null,
@@ -386,15 +408,14 @@
   // ----- sessions -----
   function vSessions() {
     const list = library(LIBQ.q);
-    return `<div class="btns" style="margin-top:12px"><button class="btn sm" data-pa="sesImport">${ic('spark', 18)}Import</button><button class="btn gray sm" data-pa="sesNew">${ic('plus', 18)}Write one</button></div>
-      <input id="pgLibQ" placeholder="Search sessions" value="${esc(LIBQ.q)}" style="margin-top:12px">
+    return `<div class="row" style="gap:8px;margin-top:4px"><input id="pgLibQ" class="grow" placeholder="Search sessions" value="${esc(LIBQ.q)}"><button class="btn sm" data-pa="sesImport" style="flex:none">${ic('plus', 18)}Add</button></div>
       ${list.map(({ s, v }) => {
         const p = parsed(s), n = allCards(p).length;
         const nc = (THREADS[s.id] || []).length;
         return `<div class="card tap" data-pa="sesOpen" data-pv="${esc(v)}"><div class="row"><h3 class="grow ell">${esc(s.name)}</h3>${s.rating ? stars(s.rating) : ''}</div>
-          <div class="small muted" style="margin-top:4px">${estMin(p)} min · ${n} card${n === 1 ? '' : 's'}${nc ? ` · ${nc} comment${nc === 1 ? '' : 's'}` : ''}</div><div class="lastby">${lastBy(s)}</div>
+          <div class="small muted" style="margin-top:4px">${estMin(p)} min · ${n} card${n === 1 ? '' : 's'}${nc ? ` · ${nc} comment${nc === 1 ? '' : 's'}` : ''}</div><div class="lastby">${lastBy(s)}</div>${doneBy(s)}
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:10px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`;
-      }).join('') || `<div class="empty"><b>No sessions yet</b>Import one: paste any workout and it gets built for you.</div>`}`;
+      }).join('') || `<div class="empty"><b>No sessions yet</b>Tap Add: describe a workout and it gets built for you, or build it with the form.</div>`}`;
   }
   document.addEventListener('input', e => { if (e.target && e.target.id === 'pgLibQ') { LIBQ.q = e.target.value; const p = e.target.selectionStart; render(); const n = $('pgLibQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 
@@ -546,13 +567,16 @@
 
   // ----- import: paste anything, the AI writes it in the session format, preview, save -----
   A.sesImport = () => {
-    const st = { raw: '', text: '', step: 'paste', note: '' };
+    const st = { raw: '', text: '', step: 'paste', note: '', mode: LS.get('addMode', 'ai') === 'form' ? 'form' : 'ai', form: newForm() };
     const o = openOv({
       full: true,
       render: () => {
-        if (st.step === 'paste') return `<div class="fbar"><button class="btn ghost sm" data-pa="closeOv">Cancel</button><div class="t">Import</div><button class="btn sm" data-pa="impBuild">${HAS_AI ? 'Build' : 'Preview'}</button></div>
-          <div class="fbody"><div class="hint" style="margin-top:0">${HAS_AI ? 'Paste any workout: a coach’s program, notes, a class, a screenshot’s text. Several days at once is fine. It gets built into sessions you can preview before saving.' : 'Paste a workout written in the session format.'}</div>
-          <textarea id="pgImpText" style="margin-top:14px;min-height:55vh" placeholder="${HAS_AI ? 'e.g. Mon: squat 5x5 at 225, then 3 rounds of 10 pushups / 15 swings with 53lb. Finish with a 12 min EMOM...' : '# Session name&#10;## Warm-up&#10;...'}">${esc(st.raw)}</textarea></div>`;
+        const tog = `<div class="seg" style="margin-top:0"><button class="${st.mode === 'ai' ? 'on' : ''}" data-pa="addMode" data-pv="ai">${ic('spark', 15)} AI</button><button class="${st.mode === 'form' ? 'on' : ''}" data-pa="addMode" data-pv="form">Form</button></div>`;
+        if (st.step === 'paste' && st.mode === 'form') return `<div class="fbar"><button class="btn ghost sm" data-pa="closeOv">Cancel</button><div class="t">New session</div><button class="btn sm" data-pa="formBuild">Preview</button></div>
+          <div class="fbody">${tog}${formHTML(st.form)}</div>`;
+        if (st.step === 'paste') return `<div class="fbar"><button class="btn ghost sm" data-pa="closeOv">Cancel</button><div class="t">New session</div><button class="btn sm" data-pa="impBuild">${HAS_AI ? 'Build' : 'Preview'}</button></div>
+          <div class="fbody">${tog}<div class="hint">${HAS_AI ? 'Describe the session in your own words, or paste a coach’s program, notes or a class. Several days at once is fine. It gets built for you to preview before saving.' : 'The AI builder is not switched on yet. Use Form, or paste a workout written in the session format.'}</div>
+          <textarea id="pgImpText" style="margin-top:14px;min-height:50vh" placeholder="${HAS_AI ? 'e.g. Squat 5x5 at 225, then 3 rounds of 10 pushups / 15 swings with 53lb. Finish with a 12 min EMOM...' : '# Session name&#10;## Warm-up&#10;...'}">${esc(st.raw)}</textarea></div>`;
         const r = window.MHParse.parse(st.text);
         return `<div class="fbar"><button class="btn ghost sm" data-pa="impBack">Back</button><div class="t">Preview</div><button class="btn sm" data-pa="impSave">Save ${r.sessions.length}</button></div>
           <div class="fbody">${st.note ? `<div class="hint" style="margin-top:0">${esc(st.note)}</div>` : ''}
@@ -562,9 +586,94 @@
           <div class="btns"><button class="btn gray sm" data-pa="impEdit">Edit the text</button></div>
           <div class="pubnote">Saved sessions are visible to everyone in the group.</div></div>`;
       },
-      after: o => { const x = o.box.querySelector('#pgImpText'); if (x) x.oninput = () => st.raw = x.value; }
+      after: o => {
+        const x = o.box.querySelector('#pgImpText'); if (x) x.oninput = () => st.raw = x.value;
+        o.box.querySelectorAll('[data-ff]').forEach(i => { const ev = i.tagName === 'SELECT' ? 'onchange' : 'oninput'; i[ev] = () => { formSet(st.form, i.dataset.ff, i.value); if (/\.type$/.test(i.dataset.ff)) o.redraw(); }; });
+      }
     });
     o.st = st;
+  };
+  A.addMode = (v, el) => { const o = ovOf(el); o.st.mode = v; LS.set('addMode', v); o.redraw(); };
+
+  // ----- the form builder: blocks of a type, each with movement rows; writes the session text -----
+  const FTYPES = {
+    sets: { l: 'Sets', p: [['c', 'Rest', '2:00']], q: '5x5', n: 'Back Squat', ld: '225 lb' },
+    superset: { l: 'Superset', p: [['a', 'Rounds', '3'], ['c', 'Rest', '90s']], q: '8-10', n: 'Pull-up', ld: '' },
+    circuit: { l: 'Circuit', p: [['a', 'Rounds', '3'], ['c', 'Rest', '60s']], q: '10', n: 'Push-up', ld: '' },
+    emom: { l: 'EMOM', p: [['a', 'Minutes', '12']], q: '12', n: 'Kettlebell Swing', ld: '24kg' },
+    amrap: { l: 'AMRAP', p: [['a', 'Minutes', '12']], q: '5', n: 'Pull-up', ld: '' },
+    fortime: { l: 'For time', p: [['a', 'Rounds or reps', '21-15-9'], ['c', 'Time cap', '10:00']], q: '', n: 'Thruster', ld: '95 lb' },
+    intervals: { l: 'Intervals', p: [['a', 'Rounds', '6'], ['b', 'Work', '30s'], ['c', 'Rest', '90s']], q: '', n: 'Row', ld: '' },
+    tabata: { l: 'Tabata', p: [], q: '', n: 'Air Bike', ld: '' },
+    steady: { l: 'Steady', p: [['a', 'Time', '30:00'], ['b', 'Target', 'zone 2']], q: '', n: 'Bike', ld: '' }
+  };
+  const FSECS = ['Warm-up', 'Main', 'Conditioning', 'Cool-down'];
+  const newRow = () => ({ q: '', n: '', l: '' });
+  const newBlock = (type = 'sets', sec = 'Main') => ({ type, sec, a: '', b: '', c: '', rows: [newRow()] });
+  function newForm() { return { name: '', tags: '', blocks: [newBlock()] }; }
+  function formSet(f, key, val) {
+    const k = key.split('.');
+    if (k[0] === 'name' || k[0] === 'tags') f[k[0]] = val;
+    else if (k.length === 2) f.blocks[+k[0]][k[1]] = val;
+    else f.blocks[+k[0]].rows[+k[1]][k[2]] = val;
+  }
+  function formHTML(f) {
+    const inp = (key, val, ph, extra = '') => `<input data-ff="${key}" value="${esc(val)}" placeholder="${esc(ph)}" ${extra}>`;
+    return `<div class="lbl">Session</div>${inp('name', f.name, 'Name, e.g. Leg day')}<div style="margin-top:8px">${inp('tags', f.tags, 'Tags (optional), e.g. legs, strength')}</div>
+      ${f.blocks.map((b, i) => {
+        const T = FTYPES[b.type];
+        return `<div class="card" style="margin-top:12px"><div class="row" style="gap:8px">
+            <select data-ff="${i}.type" class="grow">${Object.keys(FTYPES).map(k => `<option value="${k}"${k === b.type ? ' selected' : ''}>${FTYPES[k].l}</option>`).join('')}</select>
+            <select data-ff="${i}.sec" class="grow">${FSECS.map(x => `<option${x === b.sec ? ' selected' : ''}>${x}</option>`).join('')}</select>
+            <button class="ibtn" data-pa="fbDel" data-pv="${i}" aria-label="Remove block">${ic('close', 18)}</button></div>
+          ${T.p.length ? `<div class="row" style="gap:8px;margin-top:8px">${T.p.map(([k, l, ph]) => `<label class="col grow" style="gap:2px"><span class="small muted">${l}</span>${inp(i + '.' + k, b[k], ph)}</label>`).join('')}</div>` : ''}
+          <div class="small muted" style="margin-top:10px">${b.type === 'sets' ? 'Exercise · sets x reps · weight' : 'Reps or amount · movement · weight'}</div>
+          ${b.rows.map((r, j) => `<div class="row" style="gap:6px;margin-top:6px">${b.type === 'sets' || b.type === 'superset'
+            ? inp(`${i}.${j}.n`, r.n, T.n, 'style="flex:2"') + inp(`${i}.${j}.q`, r.q, T.q || 'reps', 'style="flex:1"')
+            : inp(`${i}.${j}.q`, r.q, T.q || 'amount', 'style="flex:1"') + inp(`${i}.${j}.n`, r.n, T.n, 'style="flex:2"')}${inp(`${i}.${j}.l`, r.l, T.ld || 'weight', 'style="flex:1"')}
+            ${b.rows.length > 1 ? `<button class="ibtn" data-pa="fbRowDel" data-pv="${i}.${j}" aria-label="Remove">${ic('close', 16)}</button>` : ''}</div>`).join('')}
+          <button class="btn ghost sm" style="margin-top:8px" data-pa="fbRow" data-pv="${i}">${ic('plus', 15)}Movement</button></div>`;
+      }).join('')}
+      <button class="btn gray block" style="margin-top:12px" data-pa="fbAdd">${ic('plus', 18)}Add a block</button>`;
+  }
+  /** The form as session text (the same format the AI writes and the parser reads). */
+  function formText(f) {
+    const out = [], v = (b, k) => (b[k] || '').trim() || (FTYPES[b.type].p.find(p => p[0] === k) || [])[2] || '';
+    let sec = '';
+    f.blocks.forEach(b => {
+      const rows = b.rows.filter(r => r.n.trim() || r.q.trim());
+      if (!rows.length) return;
+      if (b.sec !== sec) { out.push((out.length ? '\n' : '') + '## ' + b.sec); sec = b.sec; }
+      const ld = r => r.l.trim() ? ' @ ' + r.l.trim() : '';
+      const step = r => '- ' + [r.q.trim(), r.n.trim()].filter(Boolean).join(' ') + ld(r);
+      const rest = (b.c || '').trim();
+      switch (b.type) {
+        case 'sets': rows.forEach(r => out.push([r.n.trim() || 'Exercise', r.q.trim()].filter(Boolean).join(' ') + ld(r) + (rest ? ' rest ' + rest : ''))); return;
+        case 'superset': out.push(`Superset x${v(b, 'a')}` + (rest ? ' rest ' + rest : '')); rows.forEach((r, j) => out.push(`- ${String.fromCharCode(65 + (j >> 3))}${j % 8 + 1} ` + [r.n.trim(), r.q.trim()].filter(Boolean).join(' ') + ld(r))); return;
+        case 'circuit': out.push(`Circuit ${v(b, 'a')} rounds` + (rest ? ' rest ' + rest : '')); break;
+        case 'emom': out.push('EMOM ' + v(b, 'a')); break;
+        case 'amrap': out.push('AMRAP ' + v(b, 'a')); break;
+        case 'fortime': { const a = v(b, 'a'); out.push((/^\d+$/.test(a) ? a + ' rounds' : a) + ' for time' + (rest ? ' cap ' + rest : '')); break; }
+        case 'intervals': out.push(`Intervals ${v(b, 'a')} x ${v(b, 'b')} on / ${v(b, 'c')} off`); break;
+        case 'tabata': out.push('Tabata'); break;
+        case 'steady': out.push(('Steady ' + v(b, 'a') + ' ' + (b.b || '').trim()).trim()); break;
+      }
+      rows.forEach(r => out.push(step(r)));
+    });
+    return out.join('\n');
+  }
+  A.fbAdd = (v, el) => { const o = ovOf(el), bl = o.st.form.blocks, last = bl[bl.length - 1]; bl.push(newBlock(last ? last.type : 'sets', last ? last.sec : 'Main')); o.redraw(); };
+  A.fbDel = (i, el) => { const o = ovOf(el), bl = o.st.form.blocks; bl.splice(+i, 1); if (!bl.length) bl.push(newBlock()); o.redraw(); };
+  A.fbRow = (i, el) => { const o = ovOf(el); o.st.form.blocks[+i].rows.push(newRow()); o.redraw(); };
+  A.fbRowDel = (k, el) => { const o = ovOf(el), [i, j] = k.split('.').map(Number); o.st.form.blocks[i].rows.splice(j, 1); o.redraw(); };
+  A.formBuild = (v, el) => {
+    const o = ovOf(el), st = o.st, f = st.form;
+    if (!f.name.trim()) return toast('Give the session a name');
+    const body = formText(f);
+    if (!body) return toast('Add at least one movement');
+    const tags = f.tags.split(',').map(x => x.trim()).filter(Boolean);
+    st.text = '# ' + f.name.trim() + '\n' + (tags.length ? 'tags: ' + tags.join(', ') + '\n' : '') + body;
+    st.note = ''; st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
   };
   A.impBuild = async (v, el) => {
     const o = ovOf(el), st = o.st;
@@ -931,7 +1040,7 @@
           ${[st.tempo || c.tempo ? 'Tempo ' + (st.tempo || c.tempo) : '', st.technique ? st.technique : '', c.intraRest ? `Rest ${c.intraRest}s inside each cluster` : '', st.alts ? 'Options: ' + st.alts.join(' → ') : ''].filter(Boolean).map(t => `<div class="hint">${esc(t)}</div>`).join('')}
           ${(c.notes || []).concat(st.notes || []).map(n => `<div class="hint" style="color:var(--text)">${esc(n)}</div>`).join('')}
           ${lt ? `<div class="hint">Last time · ${esc(lt)}</div>` : ''}
-          ${st.sets.some(s => s.load && s.load.kind === 'pct' && !maxFor(st.name, s.load.of)) ? `<div class="hint">Add your ${esc(st.name)} max (Workout program → ☰ → Your maxes) to turn the percentages into weights.</div>` : ''}
+          ${st.sets.some(s => s.load && s.load.kind === 'pct' && !maxFor(st.name, s.load.of)) ? `<div class="hint">Add your ${esc(st.name)} max (Sessions → ☰ → Your maxes) to turn the percentages into weights.</div>` : ''}
           <div class="setrow" style="padding-bottom:0"><span></span><div class="unit">REPS</div><div class="unit">WEIGHT</div><span></span></div>
           ${lg.sets.map((s, i) => `<div class="setrow ${s.done ? 'done' : ''}"><div class="k">${s.kind === 'warmup' ? 'Warm-up' : s.kind === 'backoff' ? 'Back-off' : s.kind === 'mini' ? 'Mini' : s.kind === 'drop' ? 'Drop' : s.kind === 'top' ? 'Top' : 'Set ' + (lg.sets.slice(0, i + 1).filter(x => x.kind !== 'warmup').length)}${s.amrap ? '<br><span style="color:var(--lime)">AMRAP</span>' : ''}</div>
             <div><input inputmode="numeric" data-set="${i}" data-f="${s.time ? 'time' : 'reps'}" value="${esc(s.time || s.reps)}" placeholder="${s.amrap ? 'max' : '–'}">${s.rpe ? `<div class="unit">RPE ${s.rpe}</div>` : s.rir != null ? `<div class="unit">RIR ${s.rir}</div>` : s.cluster ? `<div class="unit">clusters of ${s.cluster}</div>` : ''}</div>
@@ -1173,19 +1282,19 @@
   // =====================================================================
   // ENTRY POINTS (the + menu, the Me tab, the feed)
   // =====================================================================
-  // The + menu's "Workout session": today's planned sessions first, then the library, then a quick session.
+  // "New session" in Log workout: today's planned sessions first (when the Planner is on), then the library, then a quick session.
   function startPicker() {
     if (ACT) return openActive();
     if (!LOADED) load();
     let q = '';
     const o = openOv({
       render: () => {
-        const T = today(), planned = planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done');
+        const T = today(), planned = FL().program ? planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done') : [];
         const list = library(q);
-        return `<h2>Workout session</h2>
+        return `<h2>New session</h2><div class="small muted" style="margin-top:-4px">Work out now: it times you, walks you through it and logs it when you finish.</div>
           ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(sesById(id), 'pkStart', id)).join('')}` : ''}
           <div class="lbl">${planned.length ? 'Or pick another' : 'Pick a session'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
-          ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Open Workout program on the Me tab to import some.</div>'}
+          ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Add some from Sessions on the Me tab.</div>'}
           <button class="menu-item" data-pa="pkQuick"><span class="grow">Quick session<div class="small muted">Blank: just time it and add notes</div></span>${ic('chev', 18)}</button>`;
       },
       after: o => { const i = o.box.querySelector('#pgPkQ'); if (i) i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPkQ'); n.focus(); n.setSelectionRange(p, p); }; }
@@ -1195,16 +1304,20 @@
   A.pkStart = (v, el) => { closeOv(ovOf(el)); startWorkout({ sessionId: v }); };
   A.pkQuick = async (v, el) => { closeOv(ovOf(el)); const r = await ask({ title: 'Quick session', input: { ph: 'Name, e.g. Pickup basketball' }, buttons: [{ label: 'Start', v: 'ok' }] }); if (r) startWorkout({ name: r.text || 'Quick session' }); };
   A.openProgram = () => openProgram();
+  A.openSessions = () => openSessions();
   A.woResume = () => openActive();
   A.woStart = id => startWorkout({ sessionId: id });
 
-  // A quiet row on the Me tab.
-  function meBox() {
-    return `<button class="card row between" data-pa="openProgram" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Workout program</b><span class="sub" style="font-size:13px">Sessions, planner and guided workouts</span></span><span class="sub">›</span></button>`;
+  // Quiet rows on the Me tab, each switched on separately.
+  function meBoxes() {
+    const f = FL(), row = (a, t, sub) => `<button class="card row between" data-pa="${a}" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>${t}</b><span class="sub" style="font-size:13px">${sub}</span></span><span class="sub">›</span></button>`;
+    return (f.sessions ? row('openSessions', 'Sessions', 'Everyone’s workouts: who did them, comments, add your own') : '') +
+      (f.program ? row('openProgram', 'Program', 'Blocks of sessions and a planner for the weeks ahead') : '');
   }
   // In the feed (only you see it): a workout in progress, or what is planned for today.
   function feedCard() {
     if (ACT) return `<article class="card col" style="gap:8px;border-color:var(--lime)"><div class="row between"><b>Workout in progress</b><span class="tag lime">LIVE</span></div><span class="sub">${esc(ACT.name)} · started ${mmss((Date.now() - ACT.startAt) / 1000)} ago</span><div class="row"><button class="pill lime" data-pa="woResume">Resume</button></div></article>`;
+    if (!FL().program) return '';
     const T = today(), items = planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done');
     return items.map(id => {
       const s = sesById(id), p = parsed(s);
@@ -1216,7 +1329,7 @@
 
   window.WAGProg = {
     init() { if (!LOADED) load(); },
-    open: openProgram, startPicker, meBox, feedCard,
+    open: openProgram, openSessions, startPicker, meBoxes, feedCard,
     active: () => !!ACT
   };
 })();
