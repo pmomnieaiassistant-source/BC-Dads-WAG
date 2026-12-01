@@ -1078,6 +1078,13 @@ h2.h{font-size:18px}
     }).join('') + '</div>' : '<p class="sub">No matches yet.</p>';
     return sheetWrap('Workout matching', h, '');
   }
+  // "Today 9:14am", "Yesterday 8:02pm", "Mon 7:30am", "Nov 21 6:05pm"
+  function visitWhen(iso) {
+    var d = new Date(iso); if (isNaN(d)) return '';
+    var t = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).replace(' ', '').toLowerCase();
+    var day = Math.round((new Date(new Date().toDateString()) - new Date(d.toDateString())) / 86400000);
+    return (day === 0 ? 'Today' : day === 1 ? 'Yesterday' : day < 7 ? d.toLocaleDateString(undefined, { weekday: 'short' }) : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + ' ' + t;
+  }
   function usageSheet() {
     var A = ui.adm; if (!A) return sheetWrap('Usage', '<div class="empty">Loading\u2026</div>', '');
     var rows = A.usage.filter(function (r) { return r.active; }), n = rows.length;
@@ -1093,8 +1100,11 @@ h2.h{font-size:18px}
       var lines = [];
       if (r.status === 'never') lines.push(r.hasLink ? 'Has a personal link but has never used the app.' : 'Has no personal link yet (run "Make app links").');
       else {
-        lines.push('Last used ' + agoWords(r.last) + ' \u00b7 first used ' + fmtDay(r.first));
-        lines.push('Used on ' + r.days7 + ' of the last 7 days \u00b7 ' + r.days30 + ' of the last 30 \u00b7 ' + r.daysTotal + ' days in all' + (r.sessions ? ' \u00b7 ' + r.sessions + ' visits since ' + fmtDay(r.trackedSince) : ''));
+        var O = r.open || {}, D = r.did || {};
+        lines.push('<span><b style="color:var(--text)">Opened</b> ' + (O.last ? esc(agoWords(O.last)) + ' \u00b7 ' + O.days7 + ' of the last 7 days \u00b7 ' + O.days30 + ' of 30' + (r.sessions ? ' \u00b7 ' + r.sessions + ' visits since ' + esc(fmtDay(r.trackedSince)) : '') : 'not since tracking began') + '</span>');
+        lines.push('<span><b style="color:var(--text)">Did something</b> ' + (D.last ? esc(agoWords(D.last)) + ' \u00b7 ' + D.days7 + ' of the last 7 days \u00b7 ' + D.days30 + ' of 30' : 'nothing yet') + '</span>');
+        if ((O.visits || []).length) lines.push('<span>Recent visits: ' + O.visits.slice(0, 6).map(function (v) { return esc(visitWhen(v)); }).join(' \u00b7 ') + '</span>');
+        lines.push('First used ' + fmtDay(r.first));
       }
       lines.push('Workouts: ' + r.logs.app + ' in the app \u00b7 ' + r.logs.whoop + ' WHOOP \u00b7 ' + r.logs.text + ' texted' + (r.lastText ? ' (last text ' + esc(dayLabel(r.lastText)) + ')' : ''));
       if (r.status === 'texting') lines.push('<span style="color:var(--orange)">Used the app, but texted a workout after the last time he opened it.</span>');
@@ -1103,7 +1113,7 @@ h2.h{font-size:18px}
         lines.map(function (l) { return '<span class="sub" style="font-size:13px">' + (l.indexOf('<span') === 0 ? l : esc(l)) + '</span>'; }).join('') +
         '<div class="row between" style="margin-top:4px"><span class="sub" style="font-size:13px">Easy mode</span><button class="pill' + (r.easy ? ' lime' : '') + '" data-a="admEasy" data-id="' + esc(r.pid) + '" aria-pressed="' + !!r.easy + '">' + (r.easy ? 'On' : 'Off') + '</button></div></article>';
     }).join('');
-    h += '<p class="sub" style="font-size:12px">"Used the app" counts opening it and anything done in it (comments, reactions, posts, workouts logged in the app, bets, photos). Visit counts started today; days used include past activity.</p>';
+    h += '<p class="sub" style="font-size:12px"><b>Opened</b> counts every time the app is opened or brought back up (a visit is a stretch of use with no 30 minute gap); the green and yellow dots next to names come from this too. <b>Did something</b> counts comments, reactions, posts, workouts logged in the app, bets and photos. Recent visit times started with this version.</p>';
     return sheetWrap('Usage', h, '');
   }
   function feedbackInboxSheet() {

@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.23';
+var V7_VERSION = '10.25';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1520,6 +1520,12 @@ function buildUsage_(ctx) {
     var ms = (act[p.pid] || []).slice(), u = {};
     try { u = JSON.parse(props['USAGE_' + p.pid] || '{}') || {}; } catch (e) { u = {}; }
     var seen = Date.parse(props['SEEN_' + p.pid] || '');
+    // Opening the app (any call from their phone) and doing something in it, counted separately.
+    var dayOf = function(m) { return Utilities.formatDate(new Date(m), tz, 'yyyy-MM-dd'); };
+    var actMs = ms.slice(), actDays = {}; actMs.forEach(function(m) { actDays[dayOf(m)] = true; });
+    var openDays = {}; (u.days || []).forEach(function(d) { openDays[d] = true; }); if (!isNaN(seen)) openDays[dayOf(seen)] = true;
+    var lastAct = actMs.length ? Math.max.apply(null, actMs) : NaN;
+    var inLast = function(map, since) { return Object.keys(map).filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= since; }).length; };
     if (!isNaN(seen)) ms.push(seen);
     var days = {};
     ms.forEach(function(m) { days[Utilities.formatDate(new Date(m), tz, 'yyyy-MM-dd')] = true; });
@@ -1535,7 +1541,9 @@ function buildUsage_(ctx) {
       days7: dayList.filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= d7; }).length,
       days30: dayList.filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= d30; }).length,
       daysTotal: dayList.length, sessions: u.sessions || 0, trackedSince: str_(u.since),
-      logs: { app: s.app, whoop: s.whoop, text: s.text }, lastText: s.lastText
+      logs: { app: s.app, whoop: s.whoop, text: s.text }, lastText: s.lastText,
+      open: { last: isNaN(seen) ? '' : new Date(seen).toISOString(), days7: inLast(openDays, d7), days30: inLast(openDays, d30), visits: (u.visits || []).slice().reverse() },
+      did: { last: isNaN(lastAct) ? '' : new Date(lastAct).toISOString(), days7: inLast(actDays, d7), days30: inLast(actDays, d30), days: Object.keys(actDays).length }
     };
   });
   return rows;
@@ -1568,7 +1576,10 @@ function seenMark_(me) {
     var u = {};
     try { u = JSON.parse(props.getProperty('USAGE_' + me.pid) || '{}') || {}; } catch (e2) { u = {}; }
     if (!u.since) u.since = now.toISOString();
-    if (isNaN(prev) || now.getTime() - prev > 30 * 60000) u.sessions = (u.sessions || 0) + 1;
+    if (isNaN(prev) || now.getTime() - prev > 30 * 60000) {
+      u.sessions = (u.sessions || 0) + 1;
+      u.visits = (u.visits || []).concat([now.toISOString()]).slice(-30);   // when each recent visit started
+    }
     var day = Utilities.formatDate(now, Session.getScriptTimeZone() || 'America/New_York', 'yyyy-MM-dd');
     u.days = u.days || [];
     if (u.days.indexOf(day) === -1) u.days.push(day);
