@@ -380,7 +380,7 @@
           const list = library(q);
           return `<h2>${esc(title)}</h2><input id="pgPickQ" placeholder="Search sessions" value="${esc(q)}" style="margin:8px 0 6px">
             ${rest ? `<button class="menu-item" data-pa="pickRes" data-pv="rest"><span class="grow">Rest day</span></button>` : ''}
-            ${list.map(x => sesRow(x.s, 'pickRes', x.v)).join('') || '<div class="empty">No sessions yet. Add some from Sessions on the Me tab.</div>'}`;
+            ${list.map(x => sesRow(x.s, 'pickRes', x.v)).join('') || '<div class="empty">No sessions yet.</div>'}`;
         },
         after: o => { const i = o.box.querySelector('#pgPickQ'); i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPickQ'); n.focus(); n.setSelectionRange(p, p); }; },
         onClose: () => { if (!done) res(null); }
@@ -443,7 +443,7 @@
         return `<div class="card tap" data-pa="sesOpen" data-pv="${esc(v)}"><div class="row"><h3 class="grow ell">${esc(s.name)}</h3>${s.rating ? stars(s.rating) : ''}</div>
           <div class="small muted" style="margin-top:4px">${sesMeta(s, p)}</div><div class="lastby">${lastBy(s)}${nc ? ` · ${nc} comment${nc === 1 ? '' : 's'}` : ''}</div>${doneBy(s)}
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:10px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`;
-      }).join('') || `<div class="empty"><b>No sessions yet</b>Tap Add: describe a workout and it gets built for you, or build it with the form.</div>`}`;
+      }).join('') || `<div class="empty"><b>No sessions yet</b></div>`}`;
   }
   document.addEventListener('input', e => { if (e.target && e.target.id === 'pgLibQ') { LIBQ.q = e.target.value; const p = e.target.selectionStart; render(); const n = $('pgLibQ'); if (n) { n.focus(); n.setSelectionRange(p, p); } } });
 
@@ -1344,8 +1344,8 @@
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="${back ? 'Back' : 'Close'}">${ic(back ? 'back' : 'close')}</button><div class="t">New session</div><span style="width:40px"></span></div>
           <div class="fbody">
           ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(sesById(id), 'pkStart', id)).join('')}` : ''}
-          <div class="lbl">${planned.length ? 'Or pick another' : 'Pick a session'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
-          ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Add some from Sessions on the Me tab.</div>'}
+          <div class="lbl">${planned.length ? 'Or select another' : 'Select a session to work out'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
+          ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet.</div>'}
           <button class="btn gray block" style="margin-top:14px" data-pa="sesImport">${ic('plus', 18)}Add a new session</button></div>`;
       },
       after: o => { const i = o.box.querySelector('#pgPkQ'); if (i) i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPkQ'); n.focus(); n.setSelectionRange(p, p); }; }
@@ -1363,8 +1363,8 @@
   // Quiet rows on the Me tab, each switched on separately.
   function meBoxes() {
     const f = FL(), row = (a, t, sub) => `<button class="card row between" data-pa="${a}" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>${t}</b><span class="sub" style="font-size:13px">${sub}</span></span><span class="sub">›</span></button>`;
-    return (f.sessions ? row('openSessions', 'Sessions', 'Everyone’s workouts: who did them, comments, add your own') : '') +
-      (f.program ? row('openProgram', 'Program', 'Blocks of sessions and a planner for the weeks ahead') : '');
+    return (f.sessions ? row('openSessions', 'Sessions', 'Everyone’s workouts') : '') +
+      (f.program ? row('openProgram', 'Program', 'Blocks and planner') : '');
   }
   // In the feed (only you see it): a workout in progress, or what is planned for today.
   function feedCard() {
