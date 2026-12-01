@@ -1387,7 +1387,7 @@ h2.h{font-size:18px}
       body += L.who && L.who !== S.me.pid ? '<p class="sub">Editing ' + esc(person(L.who)) + "'s workout for " + esc(dayLabel(L.date)) + '. Nobody is told you changed it.</p>'
         : '<p class="sub">Editing your workout for ' + esc(dayLabel(L.date)) + '. It will be marked as edited.</p>';
     } else {
-      if (S.me.sessions && window.WAGProg) body += '<button class="card row between" data-a="logNewSession" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>New session</b><span class="sub" style="font-size:13px">Work out now with a guided session</span></span><span class="sub">›</span></button>';
+      if (S.me.sessions && window.WAGProg) body += '<button class="btn" data-a="logNewSession" style="background:transparent;color:var(--lime);border:1.5px solid var(--lime);display:flex;align-items:center;gap:10px;padding:0 18px"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>Work out now</button>';
       body += '<div class="col" style="gap:10px"><span class="lab">Day</span>' + opts('date', days.map(function (d) { return { id: d.iso, label: d.today ? 'Today' : d.label }; })) +
         (S.me.admin ? '<div class="row"><button class="opt' + (L.earlier ? ' on' : '') + '" data-a="logEarlier">Earlier day</button>' + (L.earlier ? '<input type="date" class="txt" id="logDate" max="' + esc(S.week.today) + '" value="' + esc(L.dateX || '') + '" style="flex:1">' : '') + '</div>' : '') + '</div>';
       if (dup.length) {
