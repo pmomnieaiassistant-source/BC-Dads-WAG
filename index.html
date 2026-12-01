@@ -367,7 +367,7 @@ h2.h{font-size:18px}
           if (j.error === 'bad_key') { KEY = ''; lsSet('bcd_key', ''); renderKeyScreen('That code was not recognized.'); return null; }
           toast(j.error || 'Something went wrong.', true); return null;
         }
-        if (keep) { S = j.state; lsSet('bcd_state', JSON.stringify(S)); }
+        if (keep) { S = j.state; easyPinApply(); lsSet('bcd_state', JSON.stringify(S)); }
         if (j.profile) ui.profiles[j.profile.pid] = j.profile;
         var news = (j.badgeNews || []).map(function (n) { return n.text || n.title || ''; });
         if (news.length) toast(news.join(' \u00b7 '), false, 6000);
@@ -414,6 +414,10 @@ h2.h{font-size:18px}
   // one at a time and in order. Nothing locks the screen. When the last one is saved the app takes the fresh data.
   // If a save fails, the app says so and reloads from the tracker (a failed workout log reopens with what you typed).
   var outbox = [];
+  // Easy mode switches show at once and save in the background. For two minutes the choice made here wins over
+  // any older data that comes back from the server, so the screen never flips back while the save is on its way.
+  function easyPin(on) { ui.easyPin = { on: on, until: Date.now() + 120000 }; S.me.easy = on; }
+  function easyPinApply() { if (S && S.me && ui.easyPin && Date.now() < ui.easyPin.until) S.me.easy = ui.easyPin.on; }
   function queue(action, data, onFail) { outbox.push({ action: action, data: data, onFail: onFail }); if (outbox.length === 1) sendNext(); }
   function sendNext() {
     var op = outbox[0]; if (!op) return;
@@ -425,7 +429,7 @@ h2.h{font-size:18px}
         return;
       }
       outbox.shift();
-      if (!outbox.length && j.state) { S = j.state; apiApplied = apiSeq; lsSet('bcd_state', JSON.stringify(S)); if (!typing()) render(); }
+      if (!outbox.length && j.state) { S = j.state; easyPinApply(); apiApplied = apiSeq; lsSet('bcd_state', JSON.stringify(S)); if (!typing()) render(); }
       sendNext();
     });
   }
@@ -1738,26 +1742,19 @@ h2.h{font-size:18px}
     connections: function () { pushSheet({ t: 'connections' }); },
     admEasy: function (id) {
       var r = ((ui.adm && ui.adm.usage) || []).filter(function (x) { return x.pid === id; })[0]; if (!r) return;
-      var on = !r.easy; r.easy = on; renderSheet();
-      api('adminEasy', { pid: id, on: on ? 'TRUE' : 'FALSE' }, true).then(function (j) { if (!j) { r.easy = !on; renderSheet(); toast('Could not save that.', true); } });
+      var on = !r.easy; r.easy = on; if (id === S.me.pid) easyPin(on); renderSheet(); render();
+      queue('adminEasy', { pid: id, on: on ? 'TRUE' : 'FALSE' }, function () { r.easy = !on; if (id === S.me.pid) easyPin(!on); renderSheet(); render(); toast('Could not save that.', true); });
     },
     easyToggle: function () {
-      var on = !S.me.easy; S.me.easy = on; renderSheet(); render();
-      api('easySet', { on: on ? 'TRUE' : 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = !on; renderSheet(); render(); toast('Could not save that.', true); } });
+      var on = !S.me.easy; easyPin(on); renderSheet(); render();
+      queue('easySet', { on: on ? 'TRUE' : 'FALSE' }, function () { easyPin(!on); renderSheet(); render(); toast('Could not save that.', true); });
     },
     easyOff: function () {
-      S.me.easy = false; closeAll(); pushSheet({ t: 'easyoff' });
-      // Save it, then refresh everything from the server while the confirm is showing, so the app behind it is already up to date.
-      ui.easyOffP = api('easySet', { on: 'FALSE' }, true).then(function (j) {
-        if (!j) { S.me.easy = true; toast('Could not turn it off. Try again in Settings.', true); return; }
-        return refresh(true);
-      });
+      easyPin(false); closeAll(); pushSheet({ t: 'easyoff' });
+      queue('easySet', { on: 'FALSE' }, function () { easyPin(true); render(); toast('Could not turn easy mode off. Try again in Settings.', true); });
     },
-    // OK on the confirm: the app behind it has already refreshed, so just show it.
-    easyOffOk: function () {
-      ui.easyOpen = false;
-      (ui.easyOffP || Promise.resolve()).then(function () { closeAll(); render(); showNews(); });
-    },
+    // OK on the confirm: the app behind it is already in normal mode, so it just closes.
+    easyOffOk: function () { ui.easyOpen = false; closeAll(); render(); showNews(); },
     easyClose: function () { closeAll(); render(); easyDone(); },
     easyLog: function () {
       if (ui.easyBusy) return; ui.easyBusy = true;
