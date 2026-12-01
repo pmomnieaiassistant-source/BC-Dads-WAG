@@ -133,6 +133,25 @@
     const names = [...new Set(h.map(x => x.name))];
     return `<div class="small muted" style="margin-top:2px">Done ${h.length} times · ${esc(names.slice(0, 4).join(', '))}${names.length > 4 ? ` +${names.length - 4}` : ''}</div>`;
   }
+  // A short plain summary for lists ("Kettlebell EMOM + circuit"): the one written for the session, or one worked out from it.
+  const FMT_WORD = { straight: 'strength', superset: 'supersets', circuit: 'circuit', complex: 'complex', emom: 'EMOM', amrap: 'AMRAP', fortime: 'for time', rft: 'for time',
+    intervals: 'intervals', ladder: 'ladder', deathby: 'death by', steady: 'cardio', test: 'test' };
+  function autoSummary(p) {
+    const cards = allCards(p).map(x => x.c);
+    if (!cards.length) return 'Workout';
+    const txt = cards.map(c => [c.title].concat((c.steps || []).map(s => (s.name || '') + ' ' + (s.raw || ''))).join(' ')).join(' ').toLowerCase();
+    const fm = [...new Set(cards.map(c => FMT_WORD[c.format]).filter(Boolean))];
+    const kits = [[/barbell|back squat|front squat|bench|deadlift|overhead press|power clean|thruster|\bbb\b/, 'barbell'], [/kettlebell|\bkb\b|swing|turkish/, 'kettlebell'], [/dumbbell|\bdb\b/, 'dumbbell']]
+      .filter(k => k[0].test(txt)).map(k => k[1]).slice(0, 2);
+    const kit = kits.length ? kits.join(' + ') : fm.every(f => f === 'cardio' || f === 'intervals') ? '' : !/@/.test(txt) ? 'bodyweight' : '';
+    const words = fm.slice(0, 2).join(' + ') + (fm.length > 2 ? ' + more' : '');
+    const out = (kit ? kit + ' ' : '') + (words || 'workout');
+    return out.charAt(0).toUpperCase() + out.slice(1);
+  }
+  const cap1 = t => t.charAt(0).toUpperCase() + t.slice(1);
+  const summaryOf = (s, p) => cap1((s.summary || '').trim() || autoSummary(p || parsed(s)));
+  /** "Basic kettlebell routine | ~30 min" */
+  const sesMeta = (s, p) => { p = p || parsed(s); return `${esc(summaryOf(s, p))} | ~${estMin(p)} min`; };
   function estMin(p) {
     let sec = 0;
     allCards(p).forEach(({ c }) => {
@@ -338,7 +357,7 @@
   A.closeOv = (v, el) => closeOv(ovOf(el));
 
   // ---------- the library (everyone's sessions, one copy each) ----------
-  const sesRow = (s, a, v) => `<button class="menu-item" data-pa="${a}" data-pv="${esc(v)}"><span class="grow">${esc(s.name)}<div class="small muted">${estMin(parsed(s))} min · ${nCards(parsed(s))}</div><div class="lastby">${lastBy(s)}</div></span>${ic('chev', 18)}</button>`;
+  const sesRow = (s, a, v) => `<button class="menu-item" data-pa="${a}" data-pv="${esc(v)}"><span class="grow">${esc(s.name)}<div class="small muted">${sesMeta(s)}</div><div class="lastby">${lastBy(s)}</div></span>${ic('chev', 18)}</button>`;
   function library(q) {
     const match = s => !q || norm(s.name + (s.tags || []).join('') + (s.ownerName || '')).includes(norm(q));
     return S.Sessions.concat(SHARED).filter(match).map(s => ({ s, v: s.id })).sort((a, b) => a.s.name.localeCompare(b.s.name));
@@ -413,7 +432,7 @@
         const p = parsed(s), n = allCards(p).length;
         const nc = (THREADS[s.id] || []).length;
         return `<div class="card tap" data-pa="sesOpen" data-pv="${esc(v)}"><div class="row"><h3 class="grow ell">${esc(s.name)}</h3>${s.rating ? stars(s.rating) : ''}</div>
-          <div class="small muted" style="margin-top:4px">${estMin(p)} min · ${n} card${n === 1 ? '' : 's'}${nc ? ` · ${nc} comment${nc === 1 ? '' : 's'}` : ''}</div><div class="lastby">${lastBy(s)}</div>${doneBy(s)}
+          <div class="small muted" style="margin-top:4px">${sesMeta(s, p)}</div><div class="lastby">${lastBy(s)}${nc ? ` · ${nc} comment${nc === 1 ? '' : 's'}` : ''}</div>${doneBy(s)}
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:10px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`;
       }).join('') || `<div class="empty"><b>No sessions yet</b>Tap Add: describe a workout and it gets built for you, or build it with the form.</div>`}`;
   }
@@ -435,7 +454,7 @@
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t">${ctx ? esc(relDay(ctx.d)) : ''}</div><button class="ibtn" data-pa="sesMenu" data-pv="${ctx ? `${id}|${ctx.d}|${ctx.j}` : id}">${ic('menu')}</button></div>
         <div class="fbody">
           <div class="hero lime"><div class="fmt">${ctx ? `Planned · ${esc(fmtD(ctx.d))}${st === 'done' ? ' · done' : ''}` : 'Session'}</div>
-          <h1>${esc(s.name)}</h1><div class="muted">${estMin(p)} min · ${nCards(p)}${mine ? '' : ` · by ${esc(s.ownerName || 'someone')}`}</div><div class="lastby" style="margin-top:6px">${lastBy(s)}</div></div>
+          <h1>${esc(s.name)}</h1><div class="muted">${sesMeta(s, p)}${mine ? '' : ` · by ${esc(s.ownerName || 'someone')}`}</div><div class="lastby" style="margin-top:6px">${lastBy(s)}</div></div>
           ${mine ? `<div style="height:12px"></div><div class="row">${stars(s.rating, 'sesRate')}</div>` : ''}
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:12px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
           ${sessionBody(p)}
@@ -487,7 +506,7 @@
     const r = await ask({ title: 'Duplicate this session?', body: 'Makes a new session of your own to change. Its history and comments start fresh.', input: { value: s.name + ' (my version)' }, buttons: [{ label: 'Duplicate and edit', v: 'ok' }] });
     if (!r) return;
     const nid = uid();
-    await write({ t: 'Sessions', row: { id: nid, name: r.text || s.name + ' (my version)', tags: (s.tags || []).slice(), text: s.text, rating: 0, created: Date.now(), from: id } });
+    await write({ t: 'Sessions', row: { id: nid, name: r.text || s.name + ' (my version)', summary: s.summary || '', tags: (s.tags || []).slice(), text: s.text, rating: 0, created: Date.now(), from: id } });
     OV.filter(o => o.sid === id).forEach(o => closeOv(o)); sesEditor(nid);
   };
   A.sesDel = async id => {
@@ -522,7 +541,7 @@
   A.sesEdit = id => sesEditor(id);
   function sesEditor(id) {
     const s = id ? byId('Sessions', id) : null;
-    const st = { name: s ? s.name : '', tags: s ? (s.tags || []).join(', ') : '', text: s ? s.text : '## Warm-up\n\n## Main\n', view: 'text' };
+    const st = { name: s ? s.name : '', summary: s ? s.summary || '' : '', tags: s ? (s.tags || []).join(', ') : '', text: s ? s.text : '## Warm-up\n\n## Main\n', view: 'text' };
     const o = openOv({
       full: true,
       render: () => {
@@ -530,6 +549,7 @@
         return `<div class="fbar"><button class="btn ghost sm" data-pa="closeOv">Cancel</button><div class="t">${id ? 'Edit session' : 'New session'}</div><button class="btn sm" data-pa="sesSave" data-pv="${id || ''}">Save</button></div>
         <div class="fbody">
           <input id="pgSeName" placeholder="Session name" value="${esc(st.name)}" style="font-size:20px;font-weight:700">
+          <input id="pgSeSum" placeholder="Short description (optional)" value="${esc(st.summary)}" style="margin-top:8px">
           <input id="pgSeTags" placeholder="Tags, comma separated (optional)" value="${esc(st.tags)}" style="margin-top:8px">
           <div class="seg" style="margin-top:12px"><button class="${st.view === 'text' ? 'on' : ''}" data-pa="seView" data-pv="text">Write</button><button class="${st.view === 'preview' ? 'on' : ''}" data-pa="seView" data-pv="preview">Preview${r.warnings.length ? ` <span class="warn">(${r.warnings.length})</span>` : ''}</button></div>
           ${st.view === 'text' ? `<div class="tool">${SNIPS.map(([l], i) => `<button class="chip" data-pa="seSnip" data-pv="${i}">${ic('plus', 13)}${l}</button>`).join('')}</div>
@@ -542,6 +562,7 @@
       after: o => {
         const n = o.box.querySelector('#pgSeName'), t = o.box.querySelector('#pgSeTags'), x = o.box.querySelector('#pgSeText');
         n.oninput = () => st.name = n.value; t.oninput = () => st.tags = t.value;
+        const sm = o.box.querySelector('#pgSeSum'); if (sm) sm.oninput = () => st.summary = sm.value;
         if (x) { x.oninput = () => st.text = x.value; const keep = () => { st.pos = x.selectionStart; st.posEnd = x.selectionEnd; }; ['keyup', 'click', 'select', 'blur', 'input'].forEach(ev => x.addEventListener(ev, keep)); }
       }
     });
@@ -561,7 +582,7 @@
     if (!name) return toast('Give the session a name');
     if (r.sessions.length > 1) return toast('This text has several sessions. Use Import instead.');
     const old = id ? byId('Sessions', id) : null;
-    write({ t: 'Sessions', row: Object.assign({}, old || { id: uid(), created: Date.now(), rating: 0, comments: [] }, { name, tags: st.tags.split(',').map(x => x.trim()).filter(Boolean), text: st.text }) });
+    write({ t: 'Sessions', row: Object.assign({}, old || { id: uid(), created: Date.now(), rating: 0, comments: [] }, { name, summary: st.summary.trim().slice(0, 80), tags: st.tags.split(',').map(x => x.trim()).filter(Boolean), text: st.text }) });
     closeOv(o); toast('Saved');
   };
 
@@ -580,7 +601,7 @@
         const r = window.MHParse.parse(st.text);
         return `<div class="fbar"><button class="btn ghost sm" data-pa="impBack">Back</button><div class="t">Preview</div><button class="btn sm" data-pa="impSave">Save ${r.sessions.length}</button></div>
           <div class="fbody">${st.note ? `<div class="hint" style="margin-top:0">${esc(st.note)}</div>` : ''}
-          ${r.sessions.map((s, i) => `<div class="card"><div class="fmt">Session ${i + 1}</div><h3 style="margin-top:4px">${esc(s.name || 'Untitled session')}</h3><div class="small muted">${estMin(s)} min · ${allCards(s).length} card${allCards(s).length === 1 ? '' : 's'}</div>
+          ${r.sessions.map((s, i) => `<div class="card"><div class="fmt">Session ${i + 1}</div><h3 style="margin-top:4px">${esc(s.name || 'Untitled session')}</h3><div class="small muted">${esc(cap1((st.summaries || [])[i] || autoSummary(s)))} | ~${estMin(s)} min</div>
             ${s.warnings.length ? `<div class="hint warn">Not understood (kept as notes):<br>${s.warnings.map(w => `Line ${w.line}: “${esc(w.text)}”`).join('<br>')}</div>` : ''}
             ${sessionBody(s)}</div>`).join('') || '<div class="empty">Nothing found to import.</div>'}
           <div class="btns"><button class="btn gray sm" data-pa="impEdit">Edit the text</button></div>
@@ -610,16 +631,16 @@
   const FSECS = ['Warm-up', 'Main', 'Conditioning', 'Cool-down'];
   const newRow = () => ({ q: '', n: '', l: '' });
   const newBlock = (type = 'sets', sec = 'Main') => ({ type, sec, a: '', b: '', c: '', rows: [newRow()] });
-  function newForm() { return { name: '', tags: '', blocks: [newBlock()] }; }
+  function newForm() { return { name: '', summary: '', tags: '', blocks: [newBlock()] }; }
   function formSet(f, key, val) {
     const k = key.split('.');
-    if (k[0] === 'name' || k[0] === 'tags') f[k[0]] = val;
+    if (k[0] === 'name' || k[0] === 'tags' || k[0] === 'summary') f[k[0]] = val;
     else if (k.length === 2) f.blocks[+k[0]][k[1]] = val;
     else f.blocks[+k[0]].rows[+k[1]][k[2]] = val;
   }
   function formHTML(f) {
     const inp = (key, val, ph, extra = '') => `<input data-ff="${key}" value="${esc(val)}" placeholder="${esc(ph)}" ${extra}>`;
-    return `<div class="lbl">Session</div>${inp('name', f.name, 'Name, e.g. Leg day')}<div style="margin-top:8px">${inp('tags', f.tags, 'Tags (optional), e.g. legs, strength')}</div>
+    return `<div class="lbl">Session</div>${inp('name', f.name, 'Name, e.g. Leg day')}<div style="margin-top:8px">${inp('summary', f.summary, 'Short description (optional), e.g. basic kettlebell routine')}</div><div style="margin-top:8px">${inp('tags', f.tags, 'Tags (optional), e.g. legs, strength')}</div>
       ${f.blocks.map((b, i) => {
         const T = FTYPES[b.type];
         return `<div class="card" style="margin-top:12px"><div class="row" style="gap:8px">
@@ -673,6 +694,7 @@
     if (!body) return toast('Add at least one movement');
     const tags = f.tags.split(',').map(x => x.trim()).filter(Boolean);
     st.text = '# ' + f.name.trim() + '\n' + (tags.length ? 'tags: ' + tags.join(', ') + '\n' : '') + body;
+    st.summaries = [f.summary.trim()];
     st.note = ''; st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
   };
   A.impBuild = async (v, el) => {
@@ -683,7 +705,7 @@
     const j = await W().api('progImport', { text: st.raw });
     if (!j) return;
     if (j.noAi) { HAS_AI = false; st.text = st.raw; st.note = 'The AI is not set up, so this was read as written.'; }
-    else { st.text = j.text; st.note = j.note || ''; }
+    else { st.text = j.text; st.note = j.note || ''; st.summaries = j.summaries || []; }
     st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
   };
   A.impBack = (v, el) => { const o = ovOf(el); o.st.step = 'paste'; o.redraw(); };
@@ -707,7 +729,7 @@
       const k = sessionKey(textOnly);
       if (mk.has(k)) { same++; return; }   // the group already has this one: one session, one history
       mk.add(k);
-      ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || 'Imported session ' + (i + 1), tags: ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+      ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || 'Imported session ' + (i + 1), summary: String((o.st.summaries || [])[i] || '').slice(0, 80), tags: ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
     });
     if (!ops.length && !same) return toast('Nothing to save');
     if (ops.length) write(ops);
@@ -1325,7 +1347,7 @@
     const T = today(), items = planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done');
     return items.map(id => {
       const s = sesById(id), p = parsed(s);
-      return `<article class="card col" style="gap:8px"><div class="row between"><b>Today: ${esc(s.name)}</b><span class="tag">PLANNED</span></div><span class="sub">${estMin(p)} min · ${nCards(p)} · only you see this</span>
+      return `<article class="card col" style="gap:8px"><div class="row between"><b>Today: ${esc(s.name)}</b><span class="tag">PLANNED</span></div><span class="sub">${sesMeta(s, p)} · only you see this</span>
         <div class="row" style="gap:8px"><button class="pill lime" data-pa="woStart" data-pv="${esc(id)}">Start</button><button class="pill" data-pa="sesOpenFeed" data-pv="${esc(id)}">Details</button></div></article>`;
     }).join('');
   }

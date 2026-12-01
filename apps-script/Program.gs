@@ -135,9 +135,9 @@ function progImport_(me, req, settings) {
   cache.put(ck, String(n + 1), 86400);
   var body = {
     model: str_(settings.program_model) || 'claude-opus-5-5', max_tokens: 16000,
-    system: PROG_SYNTAX + '\n\nReturn JSON: "text" is the formatted sessions (one "#" heading per session, never a code fence), "note" is one short sentence about anything you had to guess, or empty.',
+    system: PROG_SYNTAX + '\n\nReturn JSON: "text" is the formatted sessions (one "#" heading per session, never a code fence), "summaries" is one short plain description per session in the same order (3 to 6 words, e.g. "basic kettlebell routine", "heavy squat day with EMOM finisher"), "note" is one short sentence about anything you had to guess, or empty.',
     messages: [{ role: 'user', content: 'Rewrite this workout in the session format:\n\n' + text }],
-    output_config: { effort: 'medium', format: { type: 'json_schema', schema: { type: 'object', properties: { text: { type: 'string' }, note: { type: 'string' } }, required: ['text', 'note'], additionalProperties: false } } }
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: { type: 'object', properties: { text: { type: 'string' }, summaries: { type: 'array', items: { type: 'string' } }, note: { type: 'string' } }, required: ['text', 'summaries', 'note'], additionalProperties: false } } }
   };
   var r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
     headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(body) });
@@ -147,7 +147,7 @@ function progImport_(me, req, settings) {
   var blk = (j.content || []).filter(function(b) { return b.type === 'text'; })[0], out = null;
   try { out = JSON.parse(blk.text); } catch (e) {}
   if (!out || !str_(out.text)) throw new Error('The AI did not return a workout. Try pasting it again.');
-  return { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note) };
+  return { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note), summaries: (out.summaries || []).map(function(x) { return str_(x).slice(0, 80); }) };
 }
 
 // Guided workouts in the feed: the session name and one line per card, from the log saved when it was finished.
