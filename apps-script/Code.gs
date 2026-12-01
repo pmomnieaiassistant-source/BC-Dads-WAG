@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.13';
+var V7_VERSION = '10.14';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1197,7 +1197,7 @@ function handleApi_(req) {
   if (action === 'progState' || action === 'progWrite' || action === 'progImport' || action === 'progPlan') return progApi_(me, action, req);
 
   // Small actions that never touch the tracker data: no recalculation, quick answer.
-  var LIGHT = { adminSet: apiAdminSet_, adminWeeksOff: apiAdminWeeksOff_, adminPersonAdd: apiAdminPersonAdd_, adminPersonSet: apiAdminPersonSet_, adminEditPost: apiAdminEditPost_, updateHide: apiUpdateHide_, pushToken: apiPushToken_, pushPrefs: apiPushPrefs_, pushTest: apiPushTest_, feedback: apiFeedback_, hidePost: apiHidePost_, unhidePosts: apiHidePost_, stravaOff: apiStravaOff_ };
+  var LIGHT = { adminSet: apiAdminSet_, adminWeeksOff: apiAdminWeeksOff_, adminPersonAdd: apiAdminPersonAdd_, adminPersonSet: apiAdminPersonSet_, adminEditPost: apiAdminEditPost_, updateHide: apiUpdateHide_, pushToken: apiPushToken_, pushPrefs: apiPushPrefs_, pushTest: apiPushTest_, feedback: apiFeedback_, hidePost: apiHidePost_, unhidePosts: apiHidePost_, stravaOff: apiStravaOff_, easySet: apiEasySet_ };
   if (LIGHT[action]) {
     var lk = LockService.getScriptLock();
     if (!lk.tryLock(25000)) return { ok: false, error: 'The tracker is busy for a moment. Try again.' };
@@ -1315,6 +1315,20 @@ function apiDeleteWorkout_(me, req, ctx) {
 }
 
 // Feedback from the Me tab: one row per message in the Feedback tab.
+// Easy mode: on open, one big Log workout button that logs a standard 30 minute easy workout (the texting replacement).
+// Who starts with it: Settings > easy_default ("all", or participant ids like p002, p005). A person's own switch (row "<pid>|easy" = on/off) wins.
+function easyOn_(me, settings) {
+  var own = str_(settings[me.pid + '|easy']).toLowerCase();
+  if (own === 'on') return true;
+  if (own === 'off') return false;
+  var who = str_(settings.easy_default);
+  return /^(all|everyone)$/i.test(who) || who.split(',').map(function(x) { return str_(x).toLowerCase(); }).indexOf(str_(me.pid).toLowerCase()) !== -1;
+}
+function apiEasySet_(me, req) {
+  setSetting_(me.pid + '|easy', isTrue_(req.on) ? 'on' : 'off');
+  return '';
+}
+
 function apiFeedback_(me, req) {
   var text = truncate_(str_(req.text), 2000);
   if (!text) throw new Error('Write something first.');
@@ -2823,7 +2837,7 @@ function buildStateCore_(me, ctx) {
     version: V7_VERSION, now: nowIso_(),
     lastSync: str_(PropertiesService.getScriptProperties().getProperty('LAST_SYNC_AT')),
     me: {
-      pid: me.pid, name: me.name, whoop: whoopStatus_(me.pid), strava: stravaStatus_(me.pid), prog: progAllowed_(me, ctx.settings), sessions: sessionsAllowed_(me, ctx.settings), push: pushInfo_(me), admin: isAdmin_(me, ctx.settings),
+      pid: me.pid, name: me.name, whoop: whoopStatus_(me.pid), strava: stravaStatus_(me.pid), prog: progAllowed_(me, ctx.settings), sessions: sessionsAllowed_(me, ctx.settings), easy: easyOn_(me, ctx.settings), push: pushInfo_(me), admin: isAdmin_(me, ctx.settings),
       hidden: str_(ctx.settings[me.pid + '|hidden']).split(',').map(str_).filter(function(x) { return x; }),
       connectUrl: redirect ? redirect + '?connect=' + encodeURIComponent(me.key) : ''
     },

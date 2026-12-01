@@ -1294,10 +1294,24 @@ h2.h{font-size:18px}
       (S.me.whoop === 'connected' ? '' : '<button class="btn" data-a="connect">' + (S.me.whoop === 'reconnect' ? 'Reconnect WHOOP' : 'Connect WHOOP') + '</button>') + '</section>';
     return sheetWrap('Connections', h + stravaCard(), '');
   }
+  // Easy mode splash: one big button that logs a standard 30 minute easy workout.
+  function easySheet() {
+    return sheetWrap('', '<div class="col" style="gap:18px;align-items:stretch;justify-content:center;min-height:62vh;text-align:center">' +
+      '<div><h2 style="font-size:24px">Hey ' + esc(S.me.name) + '</h2><p class="sub" style="margin-top:4px">Worked out today?</p></div>' +
+      '<button class="btn" data-a="easyLog" style="min-height:min(34vh,260px);font-size:30px;border-radius:32px">Log workout</button>' +
+      '<p class="sub">Logs a 30 minute easy workout for today</p>' +
+      '<button class="link" data-a="easyClose">Not now</button></div>', '');
+  }
+  function easyDone() { ui.easyOpen = false; showNews(); }
+  function easyRow() {
+    var on = !!S.me.easy;
+    return '<section class="card col" style="gap:10px"><div class="row between"><b>Easy mode</b><button class="pill' + (on ? ' lime' : '') + '" data-a="easyToggle" aria-pressed="' + on + '">' + (on ? 'On' : 'Off') + '</button></div>' +
+      '<p class="sub">When you open the app, one big button logs a 30 minute easy workout for today. Handy if you used to just text it in.</p></section>';
+  }
   function appSetSheet() {
     var A = ui.adm, nf = A ? A.feedback.length : 0, tag = '<span class="tag">ADMIN</span>';
     function item(a, title, sub) { return '<button data-a="' + a + '"><span class="col grow" style="gap:2px"><b>' + title + '</b><span class="sub" style="font-size:13px">' + sub + '</span></span>' + tag + CHEV + '</button>'; }
-    var h = pushCard() + '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
+ var h = easyRow() + pushCard() + '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
     if (S.me.admin) h += '<div class="lab" style="margin-top:6px">Admin settings</div><div class="list amenu">' +
       item('adminSettings', 'Rules and people', 'Rules, weeks off, people, Venmo') +
       item('adminUsage', 'Usage', 'Who uses the app, who never has, who went back to texting, how often') +
@@ -1520,7 +1534,7 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
@@ -1663,6 +1677,7 @@ h2.h{font-size:18px}
       ui.stack.pop();
       render();
       if (!ui.stack.length) view.scrollTop = ui.scrollY || 0;
+      if (ui.easyOpen && !ui.stack.length) easyDone();
     },
     week: function (id) { pushSheet({ t: 'week', week: parseInt(id, 10) }); },
     profile: function (pid) {
@@ -1697,6 +1712,19 @@ h2.h{font-size:18px}
     newsHide: function () { var u = (ui.news || [])[0]; if (u) { u.hidden = true; api('updateHide', { id: u.id }, true); } ACT.newsNext(); },
     newsAll: function () { pushSheet({ t: 'newsAll' }); },
     connections: function () { pushSheet({ t: 'connections' }); },
+    easyToggle: function () {
+      var on = !S.me.easy; S.me.easy = on; renderSheet(); render();
+      api('easySet', { on: on ? 'TRUE' : 'FALSE' }, true).then(function (j) { if (!j) { S.me.easy = !on; renderSheet(); render(); toast('Could not save that.', true); } });
+    },
+    easyClose: function () { closeAll(); render(); easyDone(); },
+    easyLog: function () {
+      if (ui.easyBusy) return; ui.easyBusy = true;
+      var now = new Date().toISOString(), d = S.week.today;
+      S.feed.unshift({ id: 'tmp_w' + Date.now(), kind: 'w', pid: S.me.pid, ts: now, date: d, source: 'app', activity: 'Workout', minutes: 30, strain: null,
+        effort: 'Easy', note: '', ok: 30 >= S.rules.minTime, editedAt: '', canDelete: false, canEdit: '', reacts: {}, firedBy: [], fires: 0, fired: false, comments: [], pending: true });
+      queue('logWorkout', { date: d, type: 'Workout', minutes: 30, effort: 'Easy', note: '', forPid: '' }, function () { toast('That did not save. Open Log workout to try again.', true); });
+      closeAll(); ui.tab = 'feed'; ui.easyOpen = false; ui.easyBusy = false; render(); view.scrollTop = 0; toast('Logged: 30 min easy workout');
+    },
     appSettings: function () {
       ui.adm = null; pushSheet({ t: 'appset' });
       if (!S.me.admin) return;
@@ -2095,7 +2123,13 @@ h2.h{font-size:18px}
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
-    refresh(false).then(function () { showNews(); pushRefresh(); });
+    refresh(false).then(function () {
+      var d = S && S.week && S.week.today;
+      var logged = S && S.feed.some(function (f) { return f.kind === 'w' && f.pid === S.me.pid && f.date === d; });
+      if (S && S.me.easy && !ui.easyShown && !logged && !ui.stack.length) { ui.easyShown = true; ui.easyOpen = true; pushSheet({ t: 'easy' }); }
+      else showNews();
+      pushRefresh();
+    });
   }
   // ---------- getting new versions onto the phone quickly ----------
   // A home-screen app can sit in the background for days without reloading. So: check for a new version whenever the app
