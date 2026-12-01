@@ -1298,7 +1298,7 @@
           ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(sesById(id), 'pkStart', id)).join('')}` : ''}
           <div class="lbl">${planned.length ? 'Or pick another' : 'Pick a session'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
           ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Add some from Sessions on the Me tab.</div>'}
-          <button class="menu-item" data-pa="pkQuick"><span class="grow">Quick session<div class="small muted">Blank: just time it and add notes</div></span>${ic('chev', 18)}</button></div>`;
+          <button class="btn gray block" style="margin-top:14px" data-pa="sesImport">${ic('plus', 18)}Add a new session</button></div>`;
       },
       after: o => { const i = o.box.querySelector('#pgPkQ'); if (i) i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPkQ'); n.focus(); n.setSelectionRange(p, p); }; }
     });
