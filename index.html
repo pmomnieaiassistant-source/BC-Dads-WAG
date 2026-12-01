@@ -648,7 +648,8 @@ h2.h{font-size:18px}
     return '<section class="card row between">' + row.slice('<div class="row between">'.length, -'</div>'.length) + '</section>';
   }
   function viewFeed() {
-    var h = oweCard();
+    var h = S.me.easy ? '<div class="banner" style="display:flex;justify-content:space-between;align-items:center;gap:10px"><span>Easy mode is on.</span><button class="link" data-a="easyOff">Turn off</button></div>' : '';
+    h += oweCard();
     if ((S.me.sessions || S.me.prog) && window.WAGProg) h += WAGProg.feedCard();   // a workout in progress, or today's planned sessions (only you see these)
     if (S.me.whoop === 'reconnect') h += '<div class="banner">Your WHOOP got disconnected. Your past workouts are safe. <button class="link" data-a="connect">Reconnect WHOOP</button></div>';
     h += '<div class="row" style="flex-wrap:wrap">' + ['all', 'workouts', 'callouts', 'badges'].map(function (f) { return '<button class="pill' + (ui.filter === f ? ' on' : '') + '" data-a="filter" data-id="' + f + '">' + nice(f) + '</button>'; }).join('') + '</div>';
