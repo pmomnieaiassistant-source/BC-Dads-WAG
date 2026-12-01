@@ -642,7 +642,10 @@ h2.h{font-size:18px}
     var c = cellOf(w, S.me.pid); if (!c) return '';
     var dots = ''; for (var i = 0; i < S.rules.minDays; i++) dots += '<span class="dot' + (i < c.count ? ' f' : '') + '"></span>';
     var text = { complete: 'Done   you are in the money', eligible: c.count + ' of ' + S.rules.minDays + ' done   ' + c.needed + ' to go', dormie: 'DORMIE   work out every day left', eliminated: 'Buying the bet this week (' + money(c.fine || 0) + ')', exempt: 'Week off', inactive: 'Inactive' }[c.status];
-    return '<section class="card row between"><div class="col"><span class="sub">Your week</span><b>' + esc(text) + '</b></div><div class="dots" role="img" aria-label="' + c.count + ' of ' + S.rules.minDays + '">' + dots + '</div></section>';
+    var row = '<div class="row between"><div class="col"><span class="sub">Your week</span><b>' + esc(text) + '</b></div><div class="dots" role="img" aria-label="' + c.count + ' of ' + S.rules.minDays + '">' + dots + '</div></div>';
+    // Easy mode: always one tap away, even when the splash was skipped (logs a 30 minute easy workout for today).
+    if (S.me.easy) return '<section class="card col" style="gap:12px">' + row + '<button class="btn" data-a="easyLog">Log workout</button></section>';
+    return '<section class="card row between">' + row.slice('<div class="row between">'.length, -'</div>'.length) + '</section>';
   }
   function viewFeed() {
     var h = oweCard();
