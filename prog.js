@@ -47,9 +47,10 @@
   // ---------- data (the person's own tables, everyone's public sessions, who did each one last) ----------
   const TABLES = ['Sessions', 'Blocks', 'PlanWeeks', 'PlanDays', 'Workouts', 'Maxes', 'Settings'];
   const S = {}; TABLES.forEach(t => S[t] = []);
-  let SHARED = [], LAST = {}, HAS_AI = false, LOADED = false, ME = '';
+  // SHARED: everyone else's sessions (all public, one shared copy each). HIST: who did each session, when. THREADS: each session's comments.
+  let SHARED = [], HIST = {}, THREADS = {}, HAS_AI = false, LOADED = false, ME = '';
   const cached = LS.get('data', null);
-  if (cached && cached.tables) { TABLES.forEach(t => S[t] = cached.tables[t] || []); SHARED = cached.shared || []; LAST = cached.last || {}; HAS_AI = !!cached.ai; ME = cached.me || ''; }
+  if (cached && cached.tables) { TABLES.forEach(t => S[t] = cached.tables[t] || []); SHARED = cached.shared || []; HIST = cached.hist || {}; THREADS = cached.threads || {}; HAS_AI = !!cached.ai; ME = cached.me || ''; }
 
   const byId = (t, id) => S[t].find(r => r.id === id);
   function applyOp(o) {
@@ -59,7 +60,7 @@
     if (i >= 0) arr[i] = o.row; else arr.push(o.row);
   }
   let saveT = 0;
-  const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, last: LAST, ai: HAS_AI, me: ME }), 200); };
+  const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, hist: HIST, threads: THREADS, ai: HAS_AI, me: ME }), 200); };
   let QUEUE = LS.get('queue', []);
   /** Rows [{t, row}] or [{t, del: id}]: applied here at once, then saved to the Sheet in the background, in order. */
   function write(ops) {
@@ -96,7 +97,7 @@
     if (!j || !j.prog) return;
     const p = j.prog;
     TABLES.forEach(t => S[t] = p.tables[t] || []);
-    SHARED = p.shared || []; LAST = p.lastDone || {}; HAS_AI = !!p.hasAi; ME = p.me || '';
+    SHARED = p.shared || []; HIST = p.history || {}; THREADS = p.threads || {}; HAS_AI = !!p.hasAi; ME = p.me || '';
     QUEUE.forEach(applyOp);
     LOADED = true; persist(); render(); flush();
   }
@@ -118,13 +119,13 @@
   }
   const nCards = p => { const n = allCards(p).length; return n + ' card' + (n === 1 ? '' : 's'); };
   const allCards = p => p.phases.flatMap((ph, pi) => ph.cards.map((c, ci) => ({ c, pi, ci, key: pi + '.' + ci, phase: ph.name })));
-  const myLast = sid => S.Workouts.filter(w => w.sessionId === sid && w.status === 'done').map(w => w.date).sort().pop() || '';
-  /** "Last done by Paul Momnie on 11/28/26" (anyone in the group), or "Not done yet". */
+  // Any session in the group (yours or someone else's): there is one shared copy of each.
+  const sesById = id => byId('Sessions', id) || SHARED.find(s => s.id === id);
+  const isMine = id => !!byId('Sessions', id);
+  /** "Last done by Momnie on 11/28/26" (anyone in the group), or "Not done yet". */
   function lastBy(ses) {
-    const k = sessionKey(ses.text), L = LAST[k], mine = ses.id ? myLast(ses.id) : '';
-    let who = L ? L.name : '', d = L ? L.date : '';
-    if (mine && (!d || mine >= d)) { who = W().myName(); d = mine; }
-    return d ? `Last done by <b>${esc(who)}</b> on ${fmtNum(d)}` : 'Not done yet';
+    const h = (HIST[ses.id] || [])[0];
+    return h ? `Last done by <b>${esc(h.name)}</b> on ${fmtNum(h.date)}` : 'Not done yet';
   }
   function estMin(p) {
     let sec = 0;
@@ -330,30 +331,13 @@
   A.pickRes = (v, el) => { const o = ovOf(el); if (o && o.pick) o.pick(v); };
   A.closeOv = (v, el) => closeOv(ovOf(el));
 
-  // ---------- public sessions ----------
-  // Picking someone else's session copies it into your library, so their later edits never change yours.
-  const sharedSes = id => SHARED.find(s => s.id === id);
-  function adoptOps(sh, ops) {
-    const have = S.Sessions.find(s => s.fromShared === sh.owner + '|' + sh.id || sessionKey(s.text) === sessionKey(sh.text)) || ops.map(o => o.row).find(r => r && r.fromShared === sh.owner + '|' + sh.id);
-    if (have) return have.id;
-    const id = uid();
-    ops.push({ t: 'Sessions', row: { id, name: sh.name, tags: sh.tags || [], text: sh.text, rating: 0, comments: [], created: Date.now(), fromShared: sh.owner + '|' + sh.id, shared: true } });
-    return id;
-  }
-  async function adoptSession(sharedId) {
-    const sh = sharedSes(sharedId); if (!sh) return null;
-    const ops = [], id = adoptOps(sh, ops);
-    if (ops.length) await write(ops);
-    return id;
-  }
+  // ---------- the library (everyone's sessions, one copy each) ----------
   const sesRow = (s, a, v) => `<button class="menu-item" data-pa="${a}" data-pv="${esc(v)}"><span class="grow">${esc(s.name)}<div class="small muted">${estMin(parsed(s))} min · ${nCards(parsed(s))}</div><div class="lastby">${lastBy(s)}</div></span>${ic('chev', 18)}</button>`;
   function library(q) {
-    const match = s => !q || norm(s.name + (s.tags || []).join('')).includes(norm(q));
-    const mine = S.Sessions.filter(match), mk = new Set(S.Sessions.map(s => sessionKey(s.text)));
-    const others = SHARED.filter(s => match(s) && !mk.has(sessionKey(s.text)));
-    return mine.map(s => ({ s, v: s.id })).concat(others.map(s => ({ s, v: 'shared:' + s.id }))).sort((a, b) => a.s.name.localeCompare(b.s.name));
+    const match = s => !q || norm(s.name + (s.tags || []).join('') + (s.ownerName || '')).includes(norm(q));
+    return S.Sessions.concat(SHARED).filter(match).map(s => ({ s, v: s.id })).sort((a, b) => a.s.name.localeCompare(b.s.name));
   }
-  /** Pick from the one library (yours and everyone's). Resolves your session id (copying if needed), 'rest', or null. */
+  /** Pick from the one library (yours and everyone's). Resolves a session id, 'rest', or null. */
   function pickSession({ title = 'Add a session', rest = false } = {}) {
     return new Promise(res => {
       let q = '', done = false;
@@ -367,7 +351,7 @@
         after: o => { const i = o.box.querySelector('#pgPickQ'); i.oninput = () => { q = i.value; const p = i.selectionStart; o.redraw(); const n = o.box.querySelector('#pgPickQ'); n.focus(); n.setSelectionRange(p, p); }; },
         onClose: () => { if (!done) res(null); }
       });
-      o.pick = async v => { done = true; closeOv(o); res(/^shared:/.test(v) ? await adoptSession(v.slice(7)) : v); };
+      o.pick = v => { done = true; closeOv(o); res(v); };
     });
   }
 
@@ -406,8 +390,9 @@
       <input id="pgLibQ" placeholder="Search sessions" value="${esc(LIBQ.q)}" style="margin-top:12px">
       ${list.map(({ s, v }) => {
         const p = parsed(s), n = allCards(p).length;
-        return `<div class="card tap" data-pa="${v.indexOf('shared:') === 0 ? 'sharedOpen' : 'sesOpen'}" data-pv="${esc(v)}"><div class="row"><h3 class="grow ell">${esc(s.name)}</h3>${s.rating ? stars(s.rating) : ''}</div>
-          <div class="small muted" style="margin-top:4px">${estMin(p)} min · ${n} card${n === 1 ? '' : 's'}</div><div class="lastby">${lastBy(s)}</div>
+        const nc = (THREADS[s.id] || []).length;
+        return `<div class="card tap" data-pa="sesOpen" data-pv="${esc(v)}"><div class="row"><h3 class="grow ell">${esc(s.name)}</h3>${s.rating ? stars(s.rating) : ''}</div>
+          <div class="small muted" style="margin-top:4px">${estMin(p)} min · ${n} card${n === 1 ? '' : 's'}${nc ? ` · ${nc} comment${nc === 1 ? '' : 's'}` : ''}</div><div class="lastby">${lastBy(s)}</div>
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:10px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}</div>`;
       }).join('') || `<div class="empty"><b>No sessions yet</b>Import one: paste any workout and it gets built for you.</div>`}`;
   }
@@ -419,38 +404,29 @@
       ${c.format !== 'straight' && c.steps.length > 1 ? c.steps.map(st => `<div class="ln">· ${esc(stepText(st))}${st.slot ? ` <span class="dim">(${esc(st.slot)})</span>` : ''}</div>`).join('') : ''}
       ${c.notes.map(n => `<div class="ln" style="color:var(--text)">${esc(n)}</div>`).join('')}</div>`).join('')}`).join('');
   }
-  // Someone else's session: preview, then Start (copies it first) or add to the planner.
-  A.sharedOpen = v => {
-    const sh = sharedSes(v.slice(7)); if (!sh) return;
-    openOv({
-      full: true,
-      render: () => { const p = parsed(sh); return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t"></div><span style="width:40px"></span></div>
-        <div class="fbody"><div class="hero lime"><div class="fmt">Session</div><h1>${esc(sh.name)}</h1><div class="muted">${estMin(p)} min · ${nCards(p)}</div><div class="lastby" style="margin-top:6px">${lastBy(sh)}</div></div>
-        ${sessionBody(p)}</div>
-        <div class="fbottom"><div class="btns" style="margin:0"><button class="btn gray" data-pa="sharedPlan" data-pv="${esc(sh.id)}">Add to planner</button><button class="btn" data-pa="sharedStart" data-pv="${esc(sh.id)}">${ic('play', 18)}Start</button></div></div>`; }
-    });
-  };
-  A.sharedStart = async id => { const mine = await adoptSession(id); if (mine) { OV.slice().forEach(o => { if (!o.prog) closeOv(o); }); startWorkout({ sessionId: mine }); } };
-  A.sharedPlan = async id => { const mine = await adoptSession(id); if (mine) A.sesToPlan(mine); };
-
   A.sesOpen = (id, el, e, ctx) => {
     openOv({
       full: true, live: true,
       render: () => {
-        const s = byId('Sessions', id);
+        const s = sesById(id), mine = isMine(id);
         if (!s) return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button></div><div class="empty">Deleted.</div>`;
-        const p = parsed(s), st = ctx ? dayStatus(ctx.d, id) : '';
+        const p = parsed(s), st = ctx ? dayStatus(ctx.d, id) : '', hist = HIST[id] || [], thread = THREADS[id] || [];
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t">${ctx ? esc(relDay(ctx.d)) : ''}</div><button class="ibtn" data-pa="sesMenu" data-pv="${ctx ? `${id}|${ctx.d}|${ctx.j}` : id}">${ic('menu')}</button></div>
         <div class="fbody">
           <div class="hero lime"><div class="fmt">${ctx ? `Planned · ${esc(fmtD(ctx.d))}${st === 'done' ? ' · done' : ''}` : 'Session'}</div>
-          <h1>${esc(s.name)}</h1><div class="muted">${estMin(p)} min · ${allCards(p).length} card${allCards(p).length === 1 ? '' : 's'}</div><div class="lastby" style="margin-top:6px">${lastBy(s)}</div></div>
-          <div style="height:12px"></div>
-          <div class="row">${stars(s.rating, 'sesRate')}</div>
+          <h1>${esc(s.name)}</h1><div class="muted">${estMin(p)} min · ${nCards(p)}${mine ? '' : ` · by ${esc(s.ownerName || 'someone')}`}</div><div class="lastby" style="margin-top:6px">${lastBy(s)}</div></div>
+          ${mine ? `<div style="height:12px"></div><div class="row">${stars(s.rating, 'sesRate')}</div>` : ''}
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:12px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
           ${sessionBody(p)}
-          <div class="sec">Comments</div>
-          ${(s.comments || []).map(c => `<div class="card" style="margin:8px 0"><div class="small muted">${fmtD(c.date)}</div><div style="white-space:pre-wrap;margin-top:2px">${esc(c.text)}</div></div>`).join('') || '<div class="small muted">No comments yet.</div>'}
-          <div class="row" style="margin-top:10px"><input id="pgCmIn" placeholder="Add a comment"><button class="btn sm" data-pa="sesComment" data-pv="${id}">Add</button></div>
+          <div class="sec">History${hist.length ? ` <span>${hist.length}</span>` : ''}</div>
+          ${hist.map(h => `<div class="pcard"><div class="row"><b class="grow">${esc(h.name)}</b><span class="small muted">${fmtNum(h.date)}</span></div>
+            <div class="ln">${[h.minutes ? h.minutes + ' min' : '', h.effort].filter(Boolean).join(' · ')}</div>${h.notes ? `<div class="ln" style="color:var(--text)">${esc(h.notes)}</div>` : ''}
+            ${(h.lines || []).length ? `<details style="margin-top:4px"><summary class="small" style="color:var(--lime)">What he did</summary>${h.lines.map(l => `<div class="ln"><b style="color:var(--text)">${esc(l.t)}</b> · ${esc(l.r)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="small muted">Nobody has done it yet.</div>'}
+          <div class="sec">Comments${thread.length ? ` <span>${thread.length}</span>` : ''}</div>
+          ${thread.map(c => `<div class="pcard"><div class="row"><b class="grow">${esc(c.name)}</b><span class="small muted">${esc(W().ago(c.ts))}</span>${c.pid === ME && !c.pending ? `<a class="small" style="color:var(--mute)" data-pa="sesCmDel" data-pv="${esc(id)}|${esc(c.id)}">Delete</a>` : ''}</div>
+            ${c.text ? `<div style="white-space:pre-wrap;margin-top:2px">${esc(c.text)}</div>` : ''}
+            ${(c.photos || []).map(ph => `<img src="${esc(ph.src || 'https://drive.google.com/thumbnail?id=' + encodeURIComponent(ph.fileId) + '&sz=w800')}" alt="" style="width:100%;max-width:320px;border-radius:12px;margin-top:8px;display:block">`).join('')}</div>`).join('') || '<div class="small muted">No comments yet. Say how it went, or add a photo.</div>'}
+          <div class="row" style="margin-top:10px"><input id="pgCmIn" placeholder="Comment, or @ someone"><button class="btn gray sm" data-pa="sesPhoto" data-pv="${id}" aria-label="Comment with a photo">Photo</button><button class="btn sm" data-pa="sesSay" data-pv="${id}">Post</button></div>
         </div>
         <div class="fbottom"><div class="btns" style="margin:0">${ctx
           ? `<button class="btn gray" data-pa="dayMove" data-pv="${ctx.d}|${ctx.j}">Move</button><button class="btn" data-pa="sesStart" data-pv="${id}">${ic('play', 18)}Start</button>`
@@ -458,21 +434,45 @@
       }
     }).sid = id;
   };
-  A.sesRate = (n, el) => { const o = ovOf(el), s = byId('Sessions', o.sid); write({ t: 'Sessions', row: Object.assign({}, s, { rating: s.rating === +n ? 0 : +n }) }); };
-  A.sesComment = (id, el) => { const o = ovOf(el), t = o.box.querySelector('#pgCmIn').value.trim(); if (!t) return; const s = byId('Sessions', id); write({ t: 'Sessions', row: Object.assign({}, s, { comments: (s.comments || []).concat([{ date: today(), text: t }]) }) }); };
+  A.sesRate = (n, el) => { const o = ovOf(el), s = byId('Sessions', o.sid); if (!s) return; write({ t: 'Sessions', row: Object.assign({}, s, { rating: s.rating === +n ? 0 : +n }) }); };
+  // The session's comment thread: the app's own comments (target "ses_<id>"), with an optional photo.
+  function sesPost(id, text, photo) {
+    const cid = W().comment('ses_' + id, text, photo);
+    (THREADS[id] = THREADS[id] || []).push({ id: cid, pid: ME, name: W().myName(), text, ts: new Date().toISOString(), pending: true, photos: photo ? [{ src: photo }] : [] });
+    persist(); render();
+    setTimeout(load, 6000);   // pick up the saved photo
+  }
+  A.sesSay = (id, el) => { const i = ovOf(el).box.querySelector('#pgCmIn'), t = i.value.trim(); if (!t) return toast('Write a comment first'); sesPost(id, t, null); };
+  A.sesPhoto = async (id, el) => { const t = (ovOf(el).box.querySelector('#pgCmIn').value || '').trim(), ph = await W().pickPhoto(); if (ph) sesPost(id, t, ph); };
+  A.sesCmDel = async v => {
+    const [id, cid] = v.split('|');
+    const r = await ask({ title: 'Delete this comment?', buttons: [{ label: 'Cancel', v: 'no', cls: 'gray' }, { label: 'Delete', v: 'yes', cls: 'danger' }] });
+    if (!r || r.v !== 'yes') return;
+    THREADS[id] = (THREADS[id] || []).filter(c => c.id !== cid); persist(); render(); W().deleteComment(cid);
+  };
   A.sesMenu = v => {
     const [id, d, j] = v.split('|');
     menu('', [d ? { label: 'Move to another day', a: 'dayMove', v: d + '|' + j } : null, d && isChanged(d) ? { label: 'Reset day to block', a: 'dayReset', v: d } : null,
       d ? { label: 'Remove from ' + fmtD(d), a: 'dayRemoveClose', v: d + '|' + j, danger: true } : null,
       d ? { html: '<div class="lbl">Session</div>' } : null,
-      { label: 'Edit', a: 'sesEdit', v: id }, { label: 'Duplicate', a: 'sesDup', v: id }, { label: 'Delete session', a: 'sesDel', v: id, danger: true }]);
+      isMine(id) ? { label: 'Edit', a: 'sesEdit', v: id } : null,
+      { label: 'Duplicate to make your own version', a: 'sesDup', v: id },
+      isMine(id) ? { label: 'Delete session', a: 'sesDel', v: id, danger: true } : null]);
   };
   A.dayRemoveClose = async v => { closeOv(OV.filter(o => o.full && !o.prog).pop()); await A.dayRemove(v); };
-  A.sesDup = id => { const s = byId('Sessions', id); write({ t: 'Sessions', row: Object.assign({}, s, { id: uid(), name: s.name + ' (copy)', text: s.text + '\n// copy', rating: 0, comments: [], created: Date.now(), fromShared: '' }) }); toast('Duplicated'); };
+  // The only way to get your own copy: a new session, with its own history and comments, that you can change.
+  A.sesDup = async id => {
+    const s = sesById(id); if (!s) return;
+    const r = await ask({ title: 'Duplicate this session?', body: 'Makes a new session of your own to change. Its history and comments start fresh.', input: { value: s.name + ' (my version)' }, buttons: [{ label: 'Duplicate and edit', v: 'ok' }] });
+    if (!r) return;
+    const nid = uid();
+    await write({ t: 'Sessions', row: { id: nid, name: r.text || s.name + ' (my version)', tags: (s.tags || []).slice(), text: s.text, rating: 0, created: Date.now(), from: id } });
+    OV.filter(o => o.sid === id).forEach(o => closeOv(o)); sesEditor(nid);
+  };
   A.sesDel = async id => {
-    const r = await ask({ title: 'Delete this session?', body: 'It is removed from the library, your blocks and future planner days. A session someone has already done or copied stays in the library.', buttons: [{ label: 'Cancel', v: 'no', cls: 'gray' }, { label: 'Delete', v: 'yes', cls: 'danger' }] });
+    const r = await ask({ title: 'Delete this session?', body: 'It is removed from the library, your blocks and future planner days. A session someone else has done stays in the library.', buttons: [{ label: 'Cancel', v: 'no', cls: 'gray' }, { label: 'Delete', v: 'yes', cls: 'danger' }] });
     if (!r || r.v !== 'yes') return;
-    const s = byId('Sessions', id), T = today(), ops = [{ t: 'Sessions', del: id }];
+    const T = today(), ops = [{ t: 'Sessions', del: id }];
     S.Blocks.filter(b => b.days.some(d => d.includes(id))).forEach(b => { ops.push(...snapshotPastOps(b.id)); ops.push({ t: 'Blocks', row: Object.assign({}, b, { days: b.days.map(d => d.filter(x => x !== id)) }) }); });
     S.PlanDays.filter(d => d.id >= T && (d.items || []).includes(id)).forEach(d => ops.push({ t: 'PlanDays', row: Object.assign({}, d, { items: d.items.filter(x => x !== id) }) }));
     closeOv(OV.find(o => o.sid === id));
@@ -590,15 +590,13 @@
       if (m) { cur = { name: m[1].replace(/^session\s*:\s*/i, '').trim(), lines: [] }; parts.push(cur); }
       else { if (!cur) { cur = { name: '', lines: [] }; parts.push(cur); } cur.lines.push(line); }
     });
-    const ops = [], mk = new Set(S.Sessions.map(s => sessionKey(s.text)));
+    const ops = [], mk = new Set(S.Sessions.concat(SHARED).map(s => sessionKey(s.text)));
     let same = 0;
     parts.filter(p => p.name || p.lines.join('').trim()).forEach((p, i) => {
       const body = p.lines.join('\n').trim(), ps = window.MHParse.parse(body).sessions[0] || { tags: [] };
       const textOnly = body.split('\n').filter(l => !/^\s*tags?\s*:/i.test(l)).join('\n');
       const k = sessionKey(textOnly);
-      if (mk.has(k)) { same++; return; }
-      const sh = SHARED.find(x => sessionKey(x.text) === k);
-      if (sh) { adoptOps(sh, ops); same++; return; }   // the group already has this one: use it (one record, one "last done")
+      if (mk.has(k)) { same++; return; }   // the group already has this one: one session, one history
       mk.add(k);
       ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || 'Imported session ' + (i + 1), tags: ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
     });
@@ -632,7 +630,7 @@
   const weeksUsing = id => S.PlanWeeks.filter(w => w.blockId === id).length;
   function planItem(x, d, attrs) {
     if (x === 'rest') return `<div class="pitem rest tap" ${attrs}><span class="bar"></span><div class="grow"><div class="n muted">Rest day</div></div></div>`;
-    const s = byId('Sessions', x);
+    const s = sesById(x);
     if (!s) return '';
     const st = d ? dayStatus(d, x) : '';
     return `<div class="pitem ${st} tap" ${attrs}><span class="bar"></span><div class="grow"><div class="n ell">${esc(s.name)}</div><div class="m">${estMin(parsed(s))} min${st === 'done' ? ' · done' : ''}</div></div>${st === 'done' ? `<span style="color:var(--green)">${ic('check', 20)}</span>` : ic('chev', 18)}</div>`;
@@ -707,7 +705,7 @@
   A.pweek = n => { PW = addDays(PW, +n); render(); };
   A.dayAdd = async d => { const v = await pickSession({ title: 'Add to ' + fmtD(d), rest: true }); if (!v) return; const cur = planFor(d); await editDays({ [d]: v === 'rest' ? ['rest'] : cur.filter(x => x !== 'rest').concat([v]) }); };
   A.dayItem = v => {
-    const [d, j] = v.split('|'), x = planFor(d)[+j], s = byId('Sessions', x);
+    const [d, j] = v.split('|'), x = planFor(d)[+j], s = sesById(x);
     if (s) return A.sesOpen(x, null, null, { d, j: +j });
     menu('Rest day', [{ label: 'Move to another day', a: 'dayMove', v }, { label: 'Remove from this day', a: 'dayRemove', v, danger: true }]);
   };
@@ -799,7 +797,7 @@
   const saveAct = () => LS.set('active', ACT);
   function startWorkout({ sessionId = null, snap = null, name = '' }) {
     if (ACT) { toast('Finish or discard the current workout first'); openActive(); return; }
-    const s = sessionId ? byId('Sessions', sessionId) : null;
+    const s = sessionId ? sesById(sessionId) : null;
     const p = snap || (s ? JSON.parse(JSON.stringify(parsed(s))) : { phases: [], notes: [] });
     ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, log: {}, notes: '' };
     saveAct(); openActive();
@@ -889,6 +887,7 @@
       log: { cards: cards.map(({ c, key, phase }) => { const lg = ACT.log[key] || {}; return { key, phase, title: cardTitle(c), format: c.format, status: lg.status || '', note: lg.note || '', sets: lg.sets || null, result: lg.result || null }; }) }
     };
     const a = ACT; ACT = null; LS.del('active'); stopRest();
+    if (a.sessionId) (HIST[a.sessionId] = HIST[a.sessionId] || []).unshift({ id: a.id, pid: ME, name: W().myName(), date: a.date, minutes: mins, effort: r.v, notes: a.notes, lines: summary });
     OV.slice().forEach(o => closeOv(o));
     toast('Saving your workout…');
     await write({ t: 'Workouts', row });
@@ -1181,10 +1180,10 @@
     let q = '';
     const o = openOv({
       render: () => {
-        const T = today(), planned = planFor(T).filter(x => x !== 'rest' && byId('Sessions', x) && dayStatus(T, x) !== 'done');
+        const T = today(), planned = planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done');
         const list = library(q);
         return `<h2>Workout session</h2>
-          ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(byId('Sessions', id), 'pkStart', id)).join('')}` : ''}
+          ${planned.length ? `<div class="lbl" style="margin-top:4px">Planned for today</div>${planned.map(id => sesRow(sesById(id), 'pkStart', id)).join('')}` : ''}
           <div class="lbl">${planned.length ? 'Or pick another' : 'Pick a session'}</div><input id="pgPkQ" placeholder="Search sessions" value="${esc(q)}" style="margin:0 0 6px">
           ${list.map(x => sesRow(x.s, 'pkStart', x.v)).join('') || '<div class="small muted" style="padding:10px 2px">No sessions yet. Open Workout program on the Me tab to import some.</div>'}
           <button class="menu-item" data-pa="pkQuick"><span class="grow">Quick session<div class="small muted">Blank: just time it and add notes</div></span>${ic('chev', 18)}</button>`;
@@ -1193,7 +1192,7 @@
     });
     o.live = true;
   }
-  A.pkStart = async (v, el) => { closeOv(ovOf(el)); const id = /^shared:/.test(v) ? await adoptSession(v.slice(7)) : v; if (id) startWorkout({ sessionId: id }); };
+  A.pkStart = (v, el) => { closeOv(ovOf(el)); startWorkout({ sessionId: v }); };
   A.pkQuick = async (v, el) => { closeOv(ovOf(el)); const r = await ask({ title: 'Quick session', input: { ph: 'Name, e.g. Pickup basketball' }, buttons: [{ label: 'Start', v: 'ok' }] }); if (r) startWorkout({ name: r.text || 'Quick session' }); };
   A.openProgram = () => openProgram();
   A.woResume = () => openActive();
@@ -1206,9 +1205,9 @@
   // In the feed (only you see it): a workout in progress, or what is planned for today.
   function feedCard() {
     if (ACT) return `<article class="card col" style="gap:8px;border-color:var(--lime)"><div class="row between"><b>Workout in progress</b><span class="tag lime">LIVE</span></div><span class="sub">${esc(ACT.name)} · started ${mmss((Date.now() - ACT.startAt) / 1000)} ago</span><div class="row"><button class="pill lime" data-pa="woResume">Resume</button></div></article>`;
-    const T = today(), items = planFor(T).filter(x => x !== 'rest' && byId('Sessions', x) && dayStatus(T, x) !== 'done');
+    const T = today(), items = planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done');
     return items.map(id => {
-      const s = byId('Sessions', id), p = parsed(s);
+      const s = sesById(id), p = parsed(s);
       return `<article class="card col" style="gap:8px"><div class="row between"><b>Today: ${esc(s.name)}</b><span class="tag">PLANNED</span></div><span class="sub">${estMin(p)} min · ${nCards(p)} · only you see this</span>
         <div class="row" style="gap:8px"><button class="pill lime" data-pa="woStart" data-pv="${esc(id)}">Start</button><button class="pill" data-pa="sesOpenFeed" data-pv="${esc(id)}">Details</button></div></article>`;
     }).join('');

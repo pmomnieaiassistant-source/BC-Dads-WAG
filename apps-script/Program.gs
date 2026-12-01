@@ -2,8 +2,9 @@
 // BC Dads WAG - Program.gs: workout programs (ported from MH Lift)
 //
 // Sessions (one designed workout), Blocks (a reusable week), a Planner (weeks with dates) and the log of
-// guided workouts, per person. All sessions are public: everyone with the program sees every session, with
-// "Last done by <name> on <date>". Picking someone else's session copies it, so edits never change theirs.
+// guided workouts, per person. All sessions are public and shared: everyone uses the same session (only its owner
+// edits it; anyone can Duplicate it to make their own version). Each session has a history (who did it, when, notes)
+// and one comment thread with photos (Comments tab, target "ses_<session id>").
 // Import: any pasted text is turned into the session format by Claude (needs ANTHROPIC_API_KEY in Script properties).
 //
 // Who sees it: Settings > program_who = "all", or participant ids (e.g. p001, p005). Blank = the admins only.
@@ -49,34 +50,31 @@ function progApi_(me, action, req) {
 }
 
 function progState_(me) {
-  var rows = progRows_(), people = {}, mine = {}, keyOf = {}, shared = [], seen = {}, last = {};
+  var rows = progRows_(), people = {}, mine = {}, shared = [], hist = {}, threads = {}, ids = {};
   readPeople_().forEach(function(p) { people[p.pid] = p.name; });
   PROG_TABLES.forEach(function(t) { mine[t] = []; });
   rows.forEach(function(r) {
-    if (r.tbl === 'Sessions') keyOf[r.owner + '|' + r.id] = progKey_(r.data.text);
     if (r.owner === me.pid && mine[r.tbl]) mine[r.tbl].push(r.data);
+    if (r.tbl !== 'Sessions') return;
+    ids[r.id] = true;
+    if (r.owner !== me.pid) shared.push({ owner: r.owner, ownerName: people[r.owner] || '', id: r.id, name: r.data.name, tags: r.data.tags || [], text: r.data.text, created: r.data.created || 0 });
   });
-  // "Last done by": the newest finished workout of each session, by anyone.
+  // History of each session: every finished workout of it, by anyone, newest first.
   rows.forEach(function(r) {
     if (r.tbl !== 'Workouts' || r.data.status !== 'done' || !r.data.sessionId) return;
-    var k = keyOf[r.owner + '|' + r.data.sessionId] || (r.data.key || '');
-    if (!k) return;
-    var d = str_(r.data.date);
-    if (!last[k] || d > last[k].date || (d === last[k].date && str_(r.data.end) > last[k].end)) last[k] = { date: d, name: people[r.owner] || '', pid: r.owner, end: str_(r.data.end) };
+    (hist[r.data.sessionId] = hist[r.data.sessionId] || []).push({ id: r.id, pid: r.owner, name: people[r.owner] || '', date: str_(r.data.date), end: str_(r.data.end),
+      minutes: r.data.minutes || '', effort: str_(r.data.effort), notes: str_(r.data.notes), lines: (r.data.summary || []).slice(0, 30) });
   });
-  var myKeys = {};
-  mine.Sessions.forEach(function(s) { myKeys[progKey_(s.text)] = true; });
-  // Everyone else's sessions (each one once, by content), oldest first so the original keeps its place.
-  rows.filter(function(r) { return r.tbl === 'Sessions' && r.owner !== me.pid; })
-    .sort(function(a, b) { return (a.data.created || 0) - (b.data.created || 0); })
-    .forEach(function(r) {
-      var k = keyOf[r.owner + '|' + r.id];
-      if (myKeys[k] || seen[k]) return;
-      seen[k] = true;
-      shared.push({ owner: r.owner, id: r.id, name: r.data.name, tags: r.data.tags || [], text: r.data.text, created: r.data.created || 0, key: k });
-    });
-  Object.keys(last).forEach(function(k) { delete last[k].end; });
-  return { tables: mine, shared: shared, lastDone: last, me: me.pid, hasAi: !!scrubKey_() };
+  Object.keys(hist).forEach(function(k) { hist[k].sort(function(a, b) { return (b.date + b.end).localeCompare(a.date + a.end); }); hist[k] = hist[k].slice(0, 40); });
+  // Each session's comment thread (with photos), the same comments system as the feed.
+  var pics = {};
+  readTable_(TAB.PHOTOS).forEach(function(x) { var t = str_(x.target_id); if (t.indexOf('c_') === 0) (pics[t] = pics[t] || []).push({ id: x.photo_id, fileId: x.file_id, pid: x.participant_id }); });
+  readTable_(TAB.COMMENTS).forEach(function(c) {
+    var t = str_(c.target_id); if (t.indexOf('ses_') !== 0 || !ids[t.slice(4)]) return;
+    (threads[t.slice(4)] = threads[t.slice(4)] || []).push({ id: c.comment_id, pid: c.participant_id, name: people[c.participant_id] || '', text: c.text, ts: c.created_at, photos: pics[c.comment_id] || [] });
+  });
+  Object.keys(threads).forEach(function(k) { threads[k].sort(function(a, b) { return String(a.ts).localeCompare(String(b.ts)); }); });
+  return { tables: mine, shared: shared, history: hist, threads: threads, me: me.pid, hasAi: !!scrubKey_() };
 }
 
 function progWrite_(me, req, settings) {
@@ -95,11 +93,8 @@ function progWrite_(me, req, settings) {
       var key = me.pid + '|' + t + '|' + str_(op.del), hit = idx[key];
       if (!hit) return;
       if (t === 'Sessions' && !admin) {
-        var used = rows.some(function(r) {
-          return (r.tbl === 'Sessions' && r.owner !== me.pid && str_(r.data.fromShared) === me.pid + '|' + hit.id) ||
-                 (r.tbl === 'Workouts' && r.owner === me.pid && str_(r.data.sessionId) === hit.id && r.data.status === 'done');
-        });
-        if (used) throw new Error('Someone has done or copied this session, so it stays in the library.');
+        var used = rows.some(function(r) { return r.tbl === 'Workouts' && r.owner !== me.pid && str_(r.data.sessionId) === hit.id && r.data.status === 'done'; });
+        if (used) throw new Error('Someone else has done this session, so it stays in the library.');
       }
       dels.push(hit._row); delete idx[key];
       return;

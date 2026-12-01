@@ -382,6 +382,22 @@ h2.h{font-size:18px}
   window.WAG = {
     api: function (a, d, q) { return api(a, d, q); }, toast: function (m, e) { toast(m, e); },
     render: function () { if (S && !typing()) render(); }, myName: function () { return S && S.me ? S.me.name : ''; },
+    ago: function (ts) { return ago(ts); },
+    // Comments (and photo comments) on anything with an id, e.g. a program session ("ses_<id>"): the same system as the feed.
+    comment: function (target, text, photo) {
+      var cid = 'c_' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+      queue('comment', { id: cid, target: target, text: text, photo: photo ? '1' : '' });
+      if (photo) queue('photoAdd', { target: cid, data: photo });
+      return cid;
+    },
+    deleteComment: function (id) { queue('deleteComment', { id: id }); },
+    pickPhoto: function () {
+      return new Promise(function (res) {
+        var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
+        inp.onchange = function () { var f = inp.files && inp.files[0]; inp.remove(); if (!f) return res(null); shrinkPhoto(f).then(res).catch(function (e) { toast(e.message, true); res(null); }); };
+        document.body.appendChild(inp); inp.click();
+      });
+    },
     // A finished guided workout posts like Log workout: on screen at once, saved in the background, counts toward the week.
     logWorkout: function (d) {
       if (!S) return;
