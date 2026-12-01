@@ -1310,6 +1310,14 @@ h2.h{font-size:18px}
     return sheetWrap('Easy mode is off', '<div class="col" style="gap:14px;min-height:40vh;justify-content:center;text-align:center"><p style="font-size:18px">Easy mode is off.</p><p class="sub">You can turn it back on any time in Settings, under Me.</p></div>',
       '<button class="btn" data-a="easyClose">OK</button>');
   }
+  // Easy mode: the splash shows on opening the app, and again when the phone comes back to the app after a few minutes away.
+  // Skipped once a workout is logged today, or while another screen is open. Returns true when it was shown.
+  function maybeEasy() {
+    if (!S || !S.me.easy || ui.easyOpen || ui.stack.length) return false;
+    var d = S.week && S.week.today;
+    if (S.feed.some(function (f) { return f.kind === 'w' && f.pid === S.me.pid && f.date === d; })) return false;
+    ui.easyOpen = true; pushSheet({ t: 'easy' }); return true;
+  }
   function easyDone() { ui.easyOpen = false; showNews(); }
   function easyRow() {
     var on = !!S.me.easy;
@@ -2136,13 +2144,7 @@ h2.h{font-size:18px}
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
-    refresh(false).then(function () {
-      var d = S && S.week && S.week.today;
-      var logged = S && S.feed.some(function (f) { return f.kind === 'w' && f.pid === S.me.pid && f.date === d; });
-      if (S && S.me.easy && !ui.easyShown && !logged && !ui.stack.length) { ui.easyShown = true; ui.easyOpen = true; pushSheet({ t: 'easy' }); }
-      else showNews();
-      pushRefresh();
-    });
+    refresh(false).then(function () { if (!maybeEasy()) showNews(); pushRefresh(); });
   }
   // ---------- getting new versions onto the phone quickly ----------
   // A home-screen app can sit in the background for days without reloading. So: check for a new version whenever the app
@@ -2167,7 +2169,13 @@ h2.h{font-size:18px}
     });
   })();
 
-  document.addEventListener('visibilitychange', function () { if (!document.hidden && KEY && S) refresh(true); });
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) { ui.hiddenAt = Date.now(); return; }
+    if (KEY && S) {
+      var away = ui.hiddenAt ? Date.now() - ui.hiddenAt : 0;
+      refresh(true).then(function () { if (away > 3 * 60 * 1000) maybeEasy(); });
+    }
+  });
   setInterval(function () { if (!document.hidden && KEY && S && !ui.busy) refresh(true); }, 90000);
   start();
 })();
