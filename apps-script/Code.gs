@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.10';
+var V7_VERSION = '10.11';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1194,7 +1194,7 @@ function handleApi_(req) {
   }
 
   // Workout programs (Program.gs): their own data, so no recalculation of the tracker.
-  if (action === 'progState' || action === 'progWrite' || action === 'progImport') return progApi_(me, action, req);
+  if (action === 'progState' || action === 'progWrite' || action === 'progImport' || action === 'progPlan') return progApi_(me, action, req);
 
   // Small actions that never touch the tracker data: no recalculation, quick answer.
   var LIGHT = { adminSet: apiAdminSet_, adminWeeksOff: apiAdminWeeksOff_, adminPersonAdd: apiAdminPersonAdd_, adminPersonSet: apiAdminPersonSet_, adminEditPost: apiAdminEditPost_, updateHide: apiUpdateHide_, pushToken: apiPushToken_, pushPrefs: apiPushPrefs_, pushTest: apiPushTest_, feedback: apiFeedback_, hidePost: apiHidePost_, unhidePosts: apiHidePost_, stravaOff: apiStravaOff_ };

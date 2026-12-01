@@ -43,6 +43,7 @@ function progApi_(me, action, req) {
   try {
     if (action === 'progState') return withReadCache_(function() { return { ok: true, prog: progState_(me) }; });
     if (action === 'progImport') return progImport_(me, req, settings);
+    if (action === 'progPlan') { if (!progAllowed_(me, settings)) return { ok: false, error: 'Not available yet.' }; return progPlanImport_(me, req, settings); }
     if (action === 'progWrite') {
       var lk = LockService.getScriptLock();
       if (!lk.tryLock(25000)) return { ok: false, error: 'Busy for a moment. Try again.' };
@@ -168,6 +169,58 @@ function progImport_(me, req, settings) {
   });
   return describe ? { ok: true, sessions: sessions }
     : { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note), sessions: sessions };
+}
+
+// Import workout plan: any text (a coach's program, a spreadsheet paste, a description) in; a whole plan out:
+// the sessions (in the session format), the blocks (a week of sessions), and the order of weeks. The app saves it from the preview.
+var PROG_PLAN_IMPORTS_PER_DAY = 6;
+function progPlanImport_(me, req, settings) {
+  var key = scrubKey_(), text = str_(req.text);
+  if (!key) return { ok: true, noAi: true };
+  if (text.length < 10) throw new Error('Paste or describe the plan first.');
+  if (text.length > 30000) throw new Error('That is too long. Try one program at a time.');
+  var cache = CacheService.getScriptCache(), ck = 'progplan_' + me.pid + '_' + todayIso_(settings.timezone || 'America/New_York'), n = parseInt(cache.get(ck) || '0', 10);
+  if (n >= PROG_PLAN_IMPORTS_PER_DAY) throw new Error('That is the limit for today. Try again tomorrow.');
+  cache.put(ck, String(n + 1), 86400);
+  var schema = { type: 'object', additionalProperties: false, required: ['sessions', 'blocks', 'weeks', 'note'], properties: {
+    sessions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['ref', 'text', 'summary', 'minutes', 'tags'], properties: {
+      ref: { type: 'string' }, text: { type: 'string' }, summary: { type: 'string' }, minutes: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } } } },
+    blocks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'days'], properties: {
+      name: { type: 'string' }, days: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['sessions'], properties: { sessions: { type: 'array', items: { type: 'string' } } } } } } } },
+    weeks: { type: 'array', items: { type: 'string' } },
+    note: { type: 'string' } } };
+  var body = {
+    model: str_(settings.program_model) || 'claude-opus-5-5', max_tokens: 24000,
+    system: PROG_SYNTAX + '\n\nYou are building a whole training plan. Return JSON:\n' +
+      '- "sessions": every distinct workout in the plan. "ref" is a short unique id you make up (e.g. "w1d1"). "text" is that ONE session in the session format above (starts with a "# Name" heading, never a code fence). ' +
+      '"summary" is a plain 3 to 6 word description, "minutes" a realistic estimate of the whole session, "tags" 2 to 4 short lowercase tags. If the same workout repeats, list it once and reuse its ref.\n' +
+      '- "blocks": a block is ONE week of training. "name" (e.g. "Week 1" or "Heavy week"), "days" is exactly 7 entries, Monday first to Sunday last; each entry has "sessions": the refs done that day in order, or an empty list for a rest day. If several weeks are identical, make one block and repeat it in "weeks".\n' +
+      '- "weeks": the order of the program, one entry per calendar week: the NAME of the block for that week.\n' +
+      '- "note": one short sentence about anything you had to guess (units, which day each workout falls on), or empty.\n' +
+      'If the plan gives no days of the week, spread the sessions sensibly across Monday to Sunday with rest days.',
+    messages: [{ role: 'user', content: 'Build the plan from this:\n\n' + text }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: schema } }
+  };
+  var r = UrlFetchApp.fetch('https://api.anthropic.com/v1/messages', { method: 'post', contentType: 'application/json', muteHttpExceptions: true,
+    headers: { 'x-api-key': key, 'anthropic-version': '2023-06-01' }, payload: JSON.stringify(body) });
+  if (r.getResponseCode() !== 200) { logRun_('prog_plan_error', 0, r.getResponseCode() + ' ' + truncate_(r.getContentText(), 300)); throw new Error('The AI could not build that right now (' + r.getResponseCode() + '). Try again, or paste a shorter plan.'); }
+  var j = JSON.parse(r.getContentText());
+  if (j.stop_reason === 'refusal') throw new Error('The AI would not read that one.');
+  if (j.stop_reason === 'max_tokens') throw new Error('That plan is too big for one go. Import a few weeks at a time.');
+  var blk = (j.content || []).filter(function(b) { return b.type === 'text'; })[0], out = null;
+  try { out = JSON.parse(blk.text); } catch (e) {}
+  if (!out || !(out.sessions || []).length) throw new Error('The AI did not return a plan. Try again.');
+  var refs = {};
+  var sessions = out.sessions.slice(0, 80).map(function(x) {
+    var m = parseInt(x.minutes, 10); refs[str_(x.ref)] = true;
+    return { ref: str_(x.ref).slice(0, 40), text: String(x.text || '').replace(/^```[a-z]*\n?|```$/g, '').trim(), summary: str_(x.summary).slice(0, 80), minutes: m > 0 && m < 600 ? m : 0,
+      tags: (x.tags || []).map(function(t) { return str_(t).toLowerCase().slice(0, 24); }).filter(String).slice(0, 4) };
+  });
+  var blocks = (out.blocks || []).slice(0, 30).map(function(b) {
+    var days = []; for (var i = 0; i < 7; i++) days.push(((b.days || [])[i] || { sessions: [] }).sessions.map(str_).filter(function(x) { return refs[x]; }));
+    return { name: str_(b.name).slice(0, 60) || 'Block', days: days };
+  });
+  return { ok: true, sessions: sessions, blocks: blocks, weeks: (out.weeks || []).slice(0, 60).map(str_), note: str_(out.note) };
 }
 
 // Guided workouts in the feed: the session name and one line per card, from the log saved when it was finished.

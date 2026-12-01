@@ -382,7 +382,7 @@ h2.h{font-size:18px}
     api: function (a, d, q) { return api(a, d, q); }, toast: function (m, e) { toast(m, e); },
     render: function () { if (S && !typing()) render(); }, myName: function () { return S && S.me ? S.me.name : ''; },
     closeSheets: function () { closeAll(); render(); },
-    flags: function () { return { sessions: !!(S && S.me.sessions), program: !!(S && S.me.prog) }; },
+    flags: function () { return { sessions: !!(S && S.me.sessions), program: !!(S && S.me.prog), admin: !!(S && S.me.admin) }; },
     ago: function (ts) { return ago(ts); },
     // Comments (and photo comments) on anything with an id, e.g. a program session ("ses_<id>"): the same system as the feed.
     comment: function (target, text, photo) {
@@ -1287,14 +1287,19 @@ h2.h{font-size:18px}
       (st === 'connected' ? '<button class="btn ghost" data-a="stravaOff">Disconnect Strava</button>' : '<button class="btn" style="background:#FC4C02;color:#fff" data-a="stravaOn">' + (st === 'reconnect' || st === 'upgrade' ? 'Reconnect Strava' : 'Connect Strava') + '</button>' + (st === 'upgrade' ? '<button class="link" style="color:var(--dim)" data-a="stravaOff">Disconnect Strava</button>' : '')) +
       '<span class="sub" style="font-size:11px;text-align:right">Powered by Strava</span></section>';
   }
+  function connectionsSheet() {
+    var w = { connected: ['Connected', 'pos'], reconnect: ['Disconnected \u00b7 reconnect', 'neg'], none: ['Not connected', ''] }[S.me.whoop] || ['Not connected', ''];
+    var h = '<section class="card col" style="gap:12px"><div class="row between"><b>WHOOP</b><b class="' + w[1] + '">' + w[0] + '</b></div>' +
+      '<p class="sub">' + (S.me.whoop === 'connected' ? 'Your WHOOP workouts post on their own, about once an hour.' : 'Connect WHOOP and your workouts post on their own. No WHOOP? Just use Log workout, or keep texting.') + '</p>' +
+      (S.me.whoop === 'connected' ? '' : '<button class="btn" data-a="connect">' + (S.me.whoop === 'reconnect' ? 'Reconnect WHOOP' : 'Connect WHOOP') + '</button>') + '</section>';
+    return sheetWrap('Connections', h + stravaCard(), '');
+  }
   function viewMe() {
     var w = { connected: ['Connected', 'pos'], reconnect: ['Disconnected   reconnect', 'neg'], none: ['Not connected', ''] }[S.me.whoop];
     var h = '<section class="card col" style="gap:12px"><div class="row">' + avatar(S.me.pid) + '<div class="col grow" style="gap:1px"><b style="font-size:18px">' + esc(S.me.name) + '</b><span class="sub">' + esc(S.week.label) + '</span></div></div>' +
       '<button class="btn ghost" data-a="profile" data-id="' + esc(S.me.pid) + '">View my profile and badges</button></section>';
-    h += '<section class="card col" style="gap:12px"><div class="row between"><b>WHOOP</b><b class="' + w[1] + '">' + w[0] + '</b></div>' +
-      '<p class="sub">' + (S.me.whoop === 'connected' ? 'Your WHOOP workouts post on their own, about once an hour.' : 'Connect WHOOP and your workouts post on their own. No WHOOP? Just use Log workout, or keep texting.') + '</p>' +
-      (S.me.whoop === 'connected' ? '' : '<button class="btn" data-a="connect">' + (S.me.whoop === 'reconnect' ? 'Reconnect WHOOP' : 'Connect WHOOP') + '</button>') + '</section>';
-    h += stravaCard();
+    var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
+    h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';
     if (window.WAGProg) h += WAGProg.meBoxes();
     h += pushCard();
     if (S.me.admin) h += '<section class="card col" style="gap:10px"><div class="row between"><b>Admin</b><span class="sub" style="font-size:12px">Only you see this</span></div><button class="btn ghost" data-a="admin">Open admin</button></section>';
@@ -1506,7 +1511,7 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
@@ -1682,6 +1687,7 @@ h2.h{font-size:18px}
     newsNext: function () { (ui.news || []).shift(); ui.stack.pop(); if (ui.news && ui.news.length) pushSheet({ t: 'news' }); else render(); },
     newsHide: function () { var u = (ui.news || [])[0]; if (u) { u.hidden = true; api('updateHide', { id: u.id }, true); } ACT.newsNext(); },
     newsAll: function () { pushSheet({ t: 'newsAll' }); },
+    connections: function () { pushSheet({ t: 'connections' }); },
     photoPick: function (id) {
       var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
       inp.onchange = function () {

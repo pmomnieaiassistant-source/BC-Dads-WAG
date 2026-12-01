@@ -393,39 +393,31 @@
   // SESSIONS SCREEN and PROGRAM SCREEN (Blocks, Planner): two Me-tab boxes, switched on separately
   // =====================================================================
   const FL = () => { const w = W(); return w && w.flags ? w.flags() : { sessions: true, program: true }; };
-  let PSUB = LS.get('psub', 'planner'), PW = mondayOf(today());
-  if (PSUB !== 'blocks' && PSUB !== 'planner') PSUB = 'planner';
   const LIBQ = { q: '' };
-  function openSessions() {
+  let PSUB = LS.get('psub', 'sessions'), PW = mondayOf(today());
+  const TABS = () => [FL().sessions ? ['sessions', 'Sessions'] : null, FL().program ? ['blocks', 'Blocks'] : null, FL().program ? ['planner', 'Planner'] : null].filter(Boolean);
+  const curTab = () => { const t = TABS(); return t.some(x => x[0] === PSUB) ? PSUB : (t[0] || ['sessions'])[0]; };
+  function openProgram(tab) {
     if (!LOADED) load();
-    if (OV.some(o => o.sesScreen)) return;
+    if (tab) PSUB = tab;
+    const ex = OV.find(o => o.prog); if (ex) { render(); return ex; }
     return openOv({
-      full: true, live: true, sesScreen: true,
-      render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Close">${ic('close')}</button><div class="t">Sessions</div><button class="ibtn" data-pa="sesMenu" aria-label="Options">${ic('menu')}</button></div>
-        <div class="fbody">${vSessions()}</div>`
-    });
-  }
-  function openProgram() {
-    if (!LOADED) load();
-    if (OV.some(o => o.prog)) return;
-    const o = openOv({
       full: true, live: true, prog: true,
-      render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Close">${ic('close')}</button><div class="t">Program</div><button class="ibtn" data-pa="progMenu" aria-label="Options">${ic('menu')}</button></div>
-        <div class="fbody"><div class="seg">${[['planner', 'Planner'], ['blocks', 'Blocks']].map(([k, l]) => `<button class="${PSUB === k ? 'on' : ''}" data-pa="psub" data-pv="${k}">${l}</button>`).join('')}</div>
-        ${({ blocks: vBlocks, planner: vPlanner })[PSUB]()}</div>`
+      render: () => {
+        const t = TABS(), cur = curTab();
+        return `<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Close">${ic('close')}</button><div class="t">Planner</div><button class="ibtn" data-pa="progMenu" aria-label="Options">${ic('menu')}</button></div>
+        <div class="fbody">${t.length > 1 ? `<div class="seg">${t.map(([k, l]) => `<button class="${cur === k ? 'on' : ''}" data-pa="psub" data-pv="${k}">${l}</button>`).join('')}</div>` : ''}
+        ${FL().program && cur !== 'sessions' ? `<button class="btn ghost" style="margin-top:12px;color:var(--lime);border-color:var(--lime);display:flex;align-items:center;justify-content:center;gap:8px" data-pa="planImport">${ic('spark', 18)}Import workout plan</button>` : ''}
+        ${({ sessions: vSessions, blocks: vBlocks, planner: vPlanner })[cur]()}</div>`;
+      }
     });
-    return o;
   }
+  const openSessions = () => openProgram('sessions');
   A.psub = k => { PSUB = k; LS.set('psub', k); render(); };
-  A.sesMenu = () => menu('Sessions', [
-    { label: 'Your maxes (for % loads)', a: 'maxes' },
-    { label: 'Weights in ' + (UNIT() === 'lb' ? 'kg instead of lb' : 'lb instead of kg'), a: 'unitFlip' },
-    { label: 'Refresh', a: 'reload' }
-  ]);
-  A.progMenu = () => menu('Program', [
-    PSUB === 'planner' ? { label: 'Save this week as a block', a: 'saveAsBlock' } : null,
-    PSUB === 'planner' && weekRow(PW) ? { label: 'Unlink this week from its block', a: 'unlinkWeek' } : null,
-    PSUB === 'planner' ? { label: 'Clear this week', a: 'clearWeek', danger: true } : null,
+  A.progMenu = () => menu('Planner', [
+    curTab() === 'planner' ? { label: 'Save this week as a block', a: 'saveAsBlock' } : null,
+    curTab() === 'planner' && weekRow(PW) ? { label: 'Unlink this week from its block', a: 'unlinkWeek' } : null,
+    curTab() === 'planner' ? { label: 'Clear this week', a: 'clearWeek', danger: true } : null,
     { label: 'Your maxes (for % loads)', a: 'maxes' },
     { label: 'Weights in ' + (UNIT() === 'lb' ? 'kg instead of lb' : 'lb instead of kg'), a: 'unitFlip' },
     { label: 'Refresh', a: 'reload' }
@@ -763,6 +755,70 @@
     toast(`Saved ${ops.length} session${ops.length === 1 ? '' : 's'}` + (same ? ` · ${same} already in the library` : ''));
   };
 
+  // ----- import workout plan: the AI builds sessions, blocks and the weeks from any text; preview, then save all -----
+  const nextMonday = () => addDays(mondayOf(today()), 7);
+  A.planImport = () => {
+    const st = { raw: '', step: 'paste', plan: null, start: nextMonday(), busy: false };
+    const o = openOv({
+      full: true,
+      render: () => {
+        if (st.step === 'paste') return `<div class="fbar"><button class="btn ghost sm" data-pa="closeOv">Cancel</button><div class="t">Import workout plan</div><button class="btn sm" data-pa="planBuild">Build</button></div>
+          <div class="fbody">${HAS_AI ? '' : '<div class="hint warn" style="margin-top:0">The AI builder is not switched on yet.</div>'}
+          <textarea id="pgPlanText" style="min-height:62vh" placeholder="Paste a whole program or describe one: a coach’s 4-week plan, a spreadsheet, notes. e.g. 8 weeks, 4 days a week, heavy squat and bench on Mon and Thu, kettlebell conditioning on Tue, long run Sat...">${esc(st.raw)}</textarea></div>`;
+        const P = st.plan, weeks = P.weeks;
+        const clash = weeks.some((_, k) => weekRow(addDays(st.start, 7 * k)));
+        return `<div class="fbar"><button class="btn ghost sm" data-pa="planBack">Back</button><div class="t">Preview</div><button class="btn sm" data-pa="planSave">Save plan</button></div>
+          <div class="fbody">${P.note ? `<div class="hint" style="margin-top:0">${esc(P.note)}</div>` : ''}
+          <div class="card"><div class="fmt">Starts</div><div class="row" style="gap:8px;margin-top:6px"><button class="ibtn" data-pa="planStart" data-pv="-7" aria-label="Earlier week">${ic('back')}</button><b class="grow" style="text-align:center">Week of ${esc(fmtMD(st.start))}</b><button class="ibtn" data-pa="planStart" data-pv="7" aria-label="Later week">${ic('chev')}</button></div>
+            <div class="small muted" style="margin-top:6px">${weeks.length} week${weeks.length === 1 ? '' : 's'} · through ${esc(fmtMD(addDays(st.start, 7 * Math.max(0, weeks.length - 1) + 6)))}</div>
+            ${clash ? '<div class="hint warn">Some of these weeks already have a plan. Saving replaces it.</div>' : ''}</div>
+          <div class="lbl">Blocks (${P.blocks.length})</div>
+          ${P.blocks.map(b => `<div class="card"><b>${esc(b.name)}</b><div class="small muted" style="margin-top:2px">${weeks.filter(w => norm(w) === norm(b.name)).length || 0} week${weeks.filter(w => norm(w) === norm(b.name)).length === 1 ? '' : 's'}</div>
+            ${b.days.map((d, i) => `<div class="row" style="gap:8px;margin-top:6px;align-items:flex-start"><span class="small muted" style="width:34px">${DN[i]}</span><span class="small grow">${d.length ? d.map(r => esc(((P.sessions.find(x => x.ref === r) || {}).name) || r)).join(' · ') : '<span class="muted">Rest</span>'}</span></div>`).join('')}</div>`).join('')}
+          <div class="lbl">Sessions (${P.sessions.length})</div>
+          ${P.sessions.map(x => { const pp = window.MHParse.parse(x.text).sessions[0] || {}; return `<div class="card"><b>${esc(x.name)}</b><div class="small muted">${esc(cap1(x.summary || autoSummary(pp)))} | ~${x.minutes || estMin(pp)} min</div></div>`; }).join('')}
+          <div class="pubnote">Saved sessions are visible to everyone in the group.</div></div>`;
+      },
+      after: o => { const x = o.box.querySelector('#pgPlanText'); if (x) x.oninput = () => st.raw = x.value; }
+    });
+    o.st = st;
+  };
+  A.planBack = (v, el) => { const o = ovOf(el); o.st.step = 'paste'; o.redraw(); };
+  A.planStart = (v, el) => { const o = ovOf(el); o.st.start = addDays(o.st.start, +v); o.redraw(); };
+  A.planBuild = async (v, el) => {
+    const o = ovOf(el), st = o.st;
+    if (st.busy) return;
+    if (!st.raw.trim()) return toast('Paste or describe the plan first');
+    if (!HAS_AI) return toast('The AI builder is not switched on yet');
+    st.busy = true; toast('Building your plan. This can take a minute…');
+    let j; try { j = await W().api('progPlan', { text: st.raw }); } finally { st.busy = false; }
+    if (!j) return;
+    if (j.noAi) { HAS_AI = false; return toast('The AI builder is not switched on yet'); }
+    // each session keeps its own name (from its "#" heading)
+    j.sessions.forEach(x => { const m = x.text.match(/^\s*#\s*(?!#)(.*)$/m); x.name = (m && m[1].replace(/^session\s*:\s*/i, '').trim()) || x.ref; });
+    st.plan = j; st.step = 'preview'; o.redraw(); o.box.scrollTop = 0;
+  };
+  A.planSave = async (v, el) => {
+    const o = ovOf(el), st = o.st, P = st.plan, ops = [], ids = {}, mk = new Map();
+    S.Sessions.concat(SHARED).forEach(x => mk.set(sessionKey(x.text), x.id));
+    P.sessions.forEach((x, i) => {
+      const lines = x.text.replace(/\r/g, '').split('\n'), h = lines.findIndex(l => /^\s*#\s*(?!#)/.test(l));
+      const body = lines.filter((l, k) => k !== h).join('\n').trim(), ps = window.MHParse.parse(x.text).sessions[0] || { tags: [] };
+      const textOnly = body.split('\n').filter(l => !/^\s*tags?\s*:/i.test(l)).join('\n'), k = sessionKey(textOnly);
+      if (mk.has(k)) { ids[x.ref] = mk.get(k); return; }   // already in the library: reuse it
+      const id = uid() + i; ids[x.ref] = id; mk.set(k, id);
+      ops.push({ t: 'Sessions', row: { id, name: x.name, summary: x.summary, minutes: +x.minutes || 0, tags: x.tags && x.tags.length ? x.tags : ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+    });
+    const bids = {};
+    P.blocks.forEach((b, i) => { const id = uid() + 'b' + i; bids[norm(b.name)] = id; ops.push({ t: 'Blocks', row: { id, name: b.name, days: b.days.map(d => d.map(r => ids[r]).filter(Boolean)) } }); });
+    let placed = 0;
+    P.weeks.forEach((w, k) => { const bid = bids[norm(w)]; if (!bid) return; ops.push(...fillWeekOps(addDays(st.start, 7 * k), bid)); placed++; });
+    closeOv(o); toast('Saving your plan…');
+    const r = await write(ops);
+    PSUB = 'planner'; LS.set('psub', 'planner'); PW = st.start; render();
+    toast(r && r.refused && r.refused.length ? 'Saved, but some parts were refused' : `Plan saved: ${P.sessions.length} sessions, ${P.blocks.length} block${P.blocks.length === 1 ? '' : 's'}, ${placed} week${placed === 1 ? '' : 's'}`);
+  };
+
   // ----- maxes (turn % loads into weights) -----
   A.maxes = () => {
     const o = openOv({
@@ -940,7 +996,7 @@
   // swipe between weeks in the planner
   (function () {
     let x0 = null, y0 = 0;
-    document.addEventListener('touchstart', e => { const top = OV[OV.length - 1]; if (!top || !top.prog || PSUB !== 'planner') return; const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; }, { passive: true });
+    document.addEventListener('touchstart', e => { const top = OV[OV.length - 1]; if (!top || !top.prog || curTab() !== 'planner') return; const t = e.touches[0]; x0 = t.clientX; y0 = t.clientY; }, { passive: true });
     document.addEventListener('touchend', e => {
       if (x0 == null) return; const t = e.changedTouches[0], dx = t.clientX - x0, dy = t.clientY - y0; x0 = null;
       if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 1.6) A.pweek(dx < 0 ? 7 : -7);
@@ -1360,11 +1416,11 @@
   A.woResume = () => openActive();
   A.woStart = id => startWorkout({ sessionId: id });
 
-  // Quiet rows on the Me tab, each switched on separately.
+  // The Me tab's one Planner row (sessions, blocks and the planner live inside it).
   function meBoxes() {
-    const f = FL(), row = (a, t, sub) => `<button class="card row between" data-pa="${a}" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>${t}</b><span class="sub" style="font-size:13px">${sub}</span></span><span class="sub">›</span></button>`;
-    return (f.sessions ? row('openSessions', 'Sessions', 'Everyone’s workouts') : '') +
-      (f.program ? row('openProgram', 'Program', 'Blocks and planner') : '');
+    const f = FL();
+    if (!f.sessions && !f.program) return '';
+    return `<button class="card row between" data-pa="openProgram" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Planner</b><span class="sub" style="font-size:13px">Sessions, blocks and weekly plan</span></span>${f.admin ? '<span class="tag">ADMIN ONLY</span>' : ''}<span class="sub">›</span></button>`;
   }
   // In the feed (only you see it): a workout in progress, or what is planned for today.
   function feedCard() {
