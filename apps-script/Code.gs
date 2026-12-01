@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.12';
+var V7_VERSION = '10.13';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1319,6 +1319,13 @@ function apiFeedback_(me, req) {
   var text = truncate_(str_(req.text), 2000);
   if (!text) throw new Error('Write something first.');
   appendRows_(TAB.FEEDBACK, [{ feedback_id: 'f_' + shortId_(), created_at: nowIso_(), participant_id: me.pid, name: me.name, text: text }]);
+  // Tell the admins on their phones. The "feedback" kind is not one people can switch off, so it always arrives.
+  try {
+    var st = readSettings_(), people = readPeople_();
+    var admins = people.filter(function(p) { return p.active !== false && isAdmin_({ pid: p.pid, name: p.name }, st); }).map(function(p) { return p.pid; });
+    pushToPeople_(admins, 'feedback', 'New feedback from ' + me.name, text, me.pid);
+    pushSendQueued_();
+  } catch (e) { Logger.log('feedback push: ' + e.message); }
   return 'Sent. Thanks for the feedback.';
 }
 
