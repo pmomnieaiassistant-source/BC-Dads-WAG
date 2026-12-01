@@ -1294,6 +1294,18 @@ h2.h{font-size:18px}
       (S.me.whoop === 'connected' ? '' : '<button class="btn" data-a="connect">' + (S.me.whoop === 'reconnect' ? 'Reconnect WHOOP' : 'Connect WHOOP') + '</button>') + '</section>';
     return sheetWrap('Connections', h + stravaCard(), '');
   }
+  function appSetSheet() {
+    var A = ui.adm, nf = A ? A.feedback.length : 0, tag = '<span class="tag">ADMIN</span>';
+    function item(a, title, sub) { return '<button data-a="' + a + '"><span class="col grow" style="gap:2px"><b>' + title + '</b><span class="sub" style="font-size:13px">' + sub + '</span></span>' + tag + CHEV + '</button>'; }
+    var h = pushCard() + '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
+    if (S.me.admin) h += '<div class="lab" style="margin-top:6px">Admin settings</div><div class="list amenu">' +
+      item('adminSettings', 'Rules and people', 'Rules, weeks off, people, Venmo') +
+      item('adminUsage', 'Usage', 'Who uses the app, who never has, who went back to texting, how often') +
+      item('adminScrub', 'Workout matching', A ? (A.scrubKey ? 'Claude merges duplicate workouts (' + (A.scrubMode || 'apply') + '). Undo any match here' : 'Needs an Anthropic key. Tap for setup') : 'Claude merges duplicate workouts') +
+      item('adminFeedback', 'Feedback inbox' + (A ? ' (' + nf + ')' : ''), 'What people sent from "Talk shit and make this app better"') +
+      item('adminShare', 'Share the app', 'Text someone their personal link') + '</div>';
+    return sheetWrap('Settings', h, '');
+  }
   function viewMe() {
     var w = { connected: ['Connected', 'pos'], reconnect: ['Disconnected   reconnect', 'neg'], none: ['Not connected', ''] }[S.me.whoop];
     var h = '<section class="card col" style="gap:12px"><div class="row">' + avatar(S.me.pid) + '<div class="col grow" style="gap:1px"><b style="font-size:18px">' + esc(S.me.name) + '</b><span class="sub">' + esc(S.week.label) + '</span></div></div>' +
@@ -1301,10 +1313,7 @@ h2.h{font-size:18px}
     var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
     h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';
     if (window.WAGProg) h += WAGProg.meBoxes();
-    h += pushCard();
-    if (S.me.admin) h += '<section class="card col" style="gap:10px"><div class="row between"><b>Admin</b><span class="sub" style="font-size:12px">Only you see this</span></div><button class="btn ghost" data-a="admin">Open admin</button></section>';
-    h += '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
-    if (S.me.admin) h += '<p style="text-align:center"><button class="link" data-a="adminShare">Share app with a fellow dad</button></p>';
+    h += '<button class="card row between" data-a="appSettings" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Settings</b><span class="sub" style="font-size:13px">Notifications, home screen' + (S.me.admin ? ', admin' : '') + '</span></span><span class="sub">\u203a</span></button>';
     if ((S.updates || []).length) h += '<p style="text-align:center"><button class="link" data-a="newsAll">What\'s new</button></p>';
     h += '<p style="text-align:center"><button class="link" data-a="feedback">Talk shit and make this app better</button></p>';
     // One version number: the app's version, then the tracker script's (e.g. 7.6.7.6).
@@ -1511,7 +1520,7 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
@@ -1688,6 +1697,14 @@ h2.h{font-size:18px}
     newsHide: function () { var u = (ui.news || [])[0]; if (u) { u.hidden = true; api('updateHide', { id: u.id }, true); } ACT.newsNext(); },
     newsAll: function () { pushSheet({ t: 'newsAll' }); },
     connections: function () { pushSheet({ t: 'connections' }); },
+    appSettings: function () {
+      ui.adm = null; pushSheet({ t: 'appset' });
+      if (!S.me.admin) return;
+      api('adminUsage', {}, true).then(function (j) {
+        if (!j) return;
+        ui.adm = { usage: j.usage || [], feedback: j.feedback || [], scrub: j.scrub || [], scrubKey: !!j.scrubKey, scrubMode: j.scrubMode || 'apply' }; renderSheet();
+      });
+    },
     photoPick: function (id) {
       var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
       inp.onchange = function () {
