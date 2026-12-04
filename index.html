@@ -648,7 +648,9 @@ h2.h{font-size:18px}
     var text = { complete: 'Done   you are in the money', eligible: c.count + ' of ' + S.rules.minDays + ' done   ' + c.needed + ' to go', dormie: 'DORMIE   work out every day left', eliminated: 'Buying the bet this week (' + money(c.fine || 0) + ')', exempt: 'Week off', inactive: 'Inactive' }[c.status];
     var row = '<div class="row between"><div class="col"><span class="sub">Your week</span><b>' + esc(text) + '</b></div><div class="dots" role="img" aria-label="' + c.count + ' of ' + S.rules.minDays + '">' + dots + '</div></div>';
     // Easy mode: always one tap away, even when the splash was skipped (logs a 30 minute easy workout for today).
-    if (S.me.easy) return '<section class="card col" style="gap:12px">' + row + '<button class="btn" data-a="easyLog">Log workout</button></section>';
+    if (S.me.easy) return '<section class="card col" style="gap:12px">' + row + (easyLoggedToday()
+      ? '<button class="btn" disabled style="background:transparent;color:var(--lime);border:1.5px solid var(--lime)">Logged today \u2713</button>'
+      : '<button class="btn" data-a="easyLog">Log workout</button>') + '</section>';
     return '<section class="card row between">' + row.slice('<div class="row between">'.length, -'</div>'.length) + '</section>';
   }
   // Easy mode: on every tab, a quick way to switch it off.
@@ -1333,10 +1335,17 @@ h2.h{font-size:18px}
   }
   // Easy mode: the splash shows on opening the app, and again when the phone comes back to the app after a few minutes away.
   // Skipped once a workout is logged today, or while another screen is open. Returns true when it was shown.
+  // Today's date for easy-mode logs: the phone's own date, or the server's if that is later. The saved data on the
+  // phone can be days old when the app is reopened, so its "today" must never be trusted on its own.
+  function easyToday() {
+    var n = new Date(), loc = n.getFullYear() + '-' + ('0' + (n.getMonth() + 1)).slice(-2) + '-' + ('0' + n.getDate()).slice(-2);
+    var srv = (S && S.week && S.week.today) || '';
+    return srv > loc ? srv : loc;
+  }
+  function easyLoggedToday() { var d = easyToday(); return S.feed.some(function (f) { return f.kind === 'w' && f.pid === S.me.pid && f.date === d; }); }
   function maybeEasy() {
     if (!S || !S.me.easy || ui.easyOpen || ui.stack.length) return false;
-    var d = S.week && S.week.today;
-    if (S.feed.some(function (f) { return f.kind === 'w' && f.pid === S.me.pid && f.date === d; })) return false;
+    if (easyLoggedToday()) return false;
     ui.easyOpen = true; pushSheet({ t: 'easy' }); return true;
   }
   function easyDone() { ui.easyOpen = false; showNews(); }
@@ -1767,8 +1776,10 @@ h2.h{font-size:18px}
     easyOffOk: function () { ui.easyOpen = false; closeAll(); render(); showNews(); },
     easyClose: function () { closeAll(); render(); easyDone(); },
     easyLog: function () {
-      if (ui.easyBusy) return; ui.easyBusy = true;
-      var now = new Date().toISOString(), d = S.week.today;
+      // One easy log at a time: a second tap within 20 seconds (or a tap that lands on the feed's button as the splash closes) does nothing.
+      if (ui.easyBusy || (ui.easyAt && Date.now() - ui.easyAt < 20000)) return;
+      ui.easyBusy = true; ui.easyAt = Date.now();
+      var now = new Date().toISOString(), d = easyToday();
       S.feed.unshift({ id: 'tmp_w' + Date.now(), kind: 'w', pid: S.me.pid, ts: now, date: d, source: 'app', activity: 'Workout', minutes: 30, strain: null,
         effort: 'Easy', note: '', ok: 30 >= S.rules.minTime, editedAt: '', canDelete: false, canEdit: '', reacts: {}, firedBy: [], fires: 0, fired: false, comments: [], pending: true });
       queue('logWorkout', { date: d, type: 'Workout', minutes: 30, effort: 'Easy', note: '', forPid: '' }, function () { toast('That did not save. Open Log workout to try again.', true); });
