@@ -58,6 +58,9 @@ header.top{flex:none}
 .tag.lime{background:#232A12;color:var(--lime);border-color:#232A12}
 .av{width:40px;height:40px;border-radius:999px;color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;flex:none;border:0;padding:0}
 .av.lg{width:56px;height:56px;font-size:19px}
+.av img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
+.avatar-preview{width:120px;height:120px;display:block;border-radius:50%;object-fit:cover;margin:12px auto;border:2px solid var(--line2)}
+.avatar-photo-list>div{flex-wrap:wrap}.avatar-photo-list .pill{min-height:44px}
 .nm{background:none;border:0;padding:0;font:inherit;font-weight:700;color:inherit;text-align:left}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .stat{background:var(--bg);border-radius:12px;padding:10px 12px}
@@ -235,6 +238,24 @@ h2.h{font-size:18px}
   function freshLog() { return { date: '', type: 'Strength', minutes: 40, effort: 'Hard', note: '', editId: '', noteOnly: false, forPid: '', earlier: false }; }
 
   var S = null;                       // latest state from the server
+  // Photos are deliberately kept in memory, never in bcd_state/localStorage.
+  var photoState = null, photoKey = '', photoSeq = 0, photoDraft = null;
+  function photoInfo() { return photoKey === KEY ? photoState : null; }
+  function avatarData(pid) {
+    var p = photoInfo(), d = p && p.photos && p.photos[pid];
+    return typeof d === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(d) ? d : '';
+  }
+  function canEditAvatar(pid) { var p = photoInfo(); return !!(p && (p.canManage || (p.live && S.me.pid === pid))); }
+  function applyPhotoState(j, requestKey, n) {
+    if (requestKey !== KEY || n < photoSeq || !j.profilePhotos) return;
+    photoKey = requestKey; photoSeq = n; photoState = j.profilePhotos;
+    // Update visible circles without redrawing a comment or other text being entered.
+    document.querySelectorAll('.av[data-a="profile"]').forEach(function(el) {
+      var pid = el.getAttribute('data-id'), d = avatarData(pid), p = who(pid);
+      var ini = (p && p.initials ? p.initials : p ? p.name.substring(0,2) : '?').toUpperCase().substring(0,3);
+      el.innerHTML = d ? '<img alt="" src="' + esc(d) + '">' : esc(ini);
+    });
+  }
   var ui = { fb: '', pick: null, news: [], newsDone: false, tab: 'feed', filter: 'all', open: {}, stack: [], busy: false, lastPaid: null, profiles: {}, scrollY: 0, log: freshLog(), bet: null, betPick: null };
   var view = document.getElementById('view');
   function top() { return ui.stack[ui.stack.length - 1] || null; }
@@ -290,8 +311,8 @@ h2.h{font-size:18px}
     var n = 0, p = who(pid), name = p ? p.name : '?';
     for (var i = 0; i < pid.length; i++) n = (n * 31 + pid.charCodeAt(i)) % 997;
     var ini = (p && p.initials ? p.initials : name.substring(0, 2)).toUpperCase().substring(0, 3);
-    var sc = seenCls(pid);
-    return '<button class="av' + (large ? ' lg' : '') + (sc ? ' ' + sc : '') + '" style="background:' + PALETTE[n % PALETTE.length] + '" data-a="profile" data-id="' + esc(pid) + '" aria-label="' + esc(name) + ' profile">' + esc(ini) + '</button>';
+    var sc = seenCls(pid), d = avatarData(pid);
+    return '<button class="av' + (large ? ' lg' : '') + (sc ? ' ' + sc : '') + '" style="background:' + PALETTE[n % PALETTE.length] + '" data-a="profile" data-id="' + esc(pid) + '" aria-label="' + esc(name) + ' profile">' + (d ? '<img alt="" src="' + esc(d) + '">' : esc(ini)) + '</button>';
   }
   function ago(ts) {
     var t = new Date(ts).getTime();
@@ -343,7 +364,7 @@ h2.h{font-size:18px}
   // ---------- server ----------
   function api(action, data, quiet, opts) {
     opts = opts || {};
-    var body = { k: KEY, action: action };
+    var body = { k: KEY, action: action }, requestKey = KEY;
     var t = top();
     if (t && t.t === 'profile' && action !== 'profile') body.profile = t.pid;
     for (var k in (data || {})) body[k] = data[k];
@@ -364,10 +385,11 @@ h2.h{font-size:18px}
         if (j.ok && j.state && !keep && !opts.noState) delete j.state;
         if (keep) apiApplied = n;
         if (!j.ok) {
-          if (j.error === 'bad_key') { KEY = ''; lsSet('bcd_key', ''); renderKeyScreen('That code was not recognized.'); return null; }
+          if (j.error === 'bad_key') { photoState = null; photoDraft = null; photoKey = ''; KEY = ''; lsSet('bcd_key', ''); renderKeyScreen('That code was not recognized.'); return null; }
           toast(j.error || 'Something went wrong.', true); return null;
         }
         if (keep) { S = j.state; easyPinApply(); lsSet('bcd_state', JSON.stringify(S)); }
+        if (j.ok && (keep || !j.state) && S) applyPhotoState(j, requestKey, n);
         if (j.profile) ui.profiles[j.profile.pid] = j.profile;
         var news = (j.badgeNews || []).map(function (n) { return n.text || n.title || ''; });
         if (news.length) toast(news.join(' \u00b7 '), false, 6000);
@@ -1030,6 +1052,7 @@ h2.h{font-size:18px}
       item('adminScrub', 'Workout matching', A ? (A.scrubKey ? 'Claude merges duplicate workouts (' + (A.scrubMode || 'apply') + '). Undo any match here' : 'Needs an Anthropic key. Tap for setup') : 'Claude merges duplicate workouts') +
       item('adminFeedback', 'Feedback inbox' + (A ? ' (' + nf + ')' : ''), 'What people sent from "Talk shit and make this app better"') +
       item('adminSettings', 'Settings', 'Rules, weeks off, people, Venmo') +
+      item('adminPhotos', 'Profile pictures', 'Set up pictures privately, then release them to the group') +
       item('adminShare', 'Share the app', 'Text someone their personal link') + '</div>' +
       (A ? '' : '<p class="sub">Loading\u2026</p>'), '');
   }
@@ -1361,6 +1384,7 @@ h2.h{font-size:18px}
     var w = { connected: ['Connected', 'pos'], reconnect: ['Disconnected   reconnect', 'neg'], none: ['Not connected', ''] }[S.me.whoop];
     var h = '<section class="card col" style="gap:12px"><div class="row">' + avatar(S.me.pid) + '<div class="col grow" style="gap:1px"><b style="font-size:18px">' + esc(S.me.name) + '</b><span class="sub">' + esc(S.week.label) + '</span></div></div>' +
       '<button class="btn ghost" data-a="profile" data-id="' + esc(S.me.pid) + '">View my profile and badges</button></section>';
+    if (canEditAvatar(S.me.pid)) h += '<button class="card row between" data-a="avatarPick" data-id="' + esc(S.me.pid) + '" style="width:100%;text-align:left"><span class="grow">Change profile picture</span>' + CHEV + '</button>';
     var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
     h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';
     if (window.WAGProg) h += WAGProg.meBoxes();
@@ -1481,6 +1505,7 @@ h2.h{font-size:18px}
     var h = '<section class="card row">' + avatar(pid, true) + '<div class="col grow" style="gap:1px"><b style="font-size:20px">' + esc(p.name) + (pid === S.me.pid ? ' (you)' : '') + '</b><span class="sub">' + esc(wLabel) + '</span>' + '<span class="sub seen"><i class="' + seenCls(pid) + '"></i>' + esc(seenTxt(pid)) + '</span>' + '</div>' +
       '<div class="col" style="align-items:flex-end;gap:0"><span class="sub">Balance</span><b class="num ' + (bal < 0 ? 'neg' : (bal > 0 ? 'pos' : '')) + '" style="font-size:20px">' + money(bal) + '</b></div></section>';
 
+    if (canEditAvatar(pid)) h += '<div class="row"><button class="pill lime" data-a="avatarPick" data-id="' + esc(pid) + '">' + (avatarData(pid) ? 'Change picture' : 'Add picture') + '</button>' + (avatarData(pid) ? '<button class="pill" data-a="avatarRemove" data-id="' + esc(pid) + '">Remove</button>' : '') + '</div>';
     h += '<div class="stats"><div class="stat"><span>Workouts</span><b>' + st.total + '</b></div><div class="stat"><span>Weeks made</span><b>' + st.complete + '/' + st.played + '</b></div><div class="stat"><span>Fines</span><b class="' + (st.fines ? 'neg' : '') + '">' + money(st.fines) + '</b></div>' +
       '<div class="stat"><span>Streak</span><b>' + st.streak + ' wk</b></div><div class="stat"><span>Best streak</span><b>' + st.longest + ' wk</b></div><div class="stat"><span>This week</span><b>' + weekCount(pid) + '/' + S.rules.minDays + '</b></div></div>';
 
@@ -1558,6 +1583,42 @@ h2.h{font-size:18px}
     return sheetWrap(b.name, h, '');
   }
 
+  function avatarAdminSheet() {
+    var p = photoInfo(), h = '';
+    if (!S.me.admin) return sheetWrap('Profile pictures', '<p class="sub">Admin access only.</p>', '');
+    if (!p) return sheetWrap('Profile pictures', '<p class="sub">Photo settings are unavailable. Refresh or check that the photo backend has been deployed.</p><button class="btn ghost" data-a="avatarReload">Retry</button>', '');
+    if (p.canStart) return sheetWrap('Profile pictures', '<div class="card col"><b>Private preview</b><p class="sub">Start the preview on this account. You can set up everyone’s pictures and see them across the app. Other accounts will still see initials.</p><button class="btn" data-a="avatarBegin">Start private preview</button></div>', '');
+    if (!p.canManage) return sheetWrap('Profile pictures', '<p class="sub">A different admin account owns the private preview. Pictures remain hidden until that admin releases them.</p>', '');
+    h += '<div class="card col" style="gap:10px"><b>' + (p.live ? 'Live for all members' : 'Private preview · only this account') + '</b><p class="sub">' + (p.live ? 'Members can change their own picture. Admins can update any member.' : 'Pictures are visible only to this admin account, throughout the app. Members still see initials and cannot upload until release.') + '</p>' + (p.canRelease ? '<button class="btn" data-a="avatarRelease">Release profile pictures to everyone</button>' : '') + '</div>';
+    h += '<div class="list avatar-photo-list">' + S.people.map(function(x) {
+      return '<div>' + avatar(x.pid, true) + '<div class="col grow"><b>' + esc(x.name) + '</b><span class="sub">' + (avatarData(x.pid) ? 'Picture set' : 'Initials') + (x.active ? '' : ' · inactive') + '</span></div><button class="pill lime" data-a="avatarPick" data-id="' + esc(x.pid) + '">' + (avatarData(x.pid) ? 'Change' : 'Upload') + '</button>' + (avatarData(x.pid) ? '<button class="pill" data-a="avatarRemove" data-id="' + esc(x.pid) + '">Remove</button>' : '') + '</div>';
+    }).join('') + '</div>';
+    return sheetWrap('Profile pictures', h, '');
+  }
+  function avatarCropSheet(pid) {
+    var d = photoDraft;
+    if (!d || d.pid !== pid || d.key !== KEY) return sheetWrap('Preview picture', '<p class="sub">Choose a photo again.</p>', '');
+    return sheetWrap('Preview picture', '<div class="card col"><b style="text-align:center">' + esc(person(pid)) + '</b><img class="avatar-preview" alt="Circular profile picture preview" src="' + esc(d.data) + '"><p class="sub" style="text-align:center">This is how the picture will look in the app. The image is center-cropped to fit the circle.</p><button class="btn ghost" data-a="avatarPick" data-id="' + esc(pid) + '">Choose another photo</button></div>', '<button class="btn" data-a="avatarSave" data-id="' + esc(pid) + '">Save picture</button>');
+  }
+  function cropAvatar(file) {
+    return new Promise(function(ok,no) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function() {
+        try {
+          var c = document.createElement('canvas'), side = Math.min(img.naturalWidth,img.naturalHeight);
+          if (!side) throw new Error('Could not read the picture.');
+          c.width = c.height = 192;
+          c.getContext('2d').drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,192,192);
+          var q = .86, data = c.toDataURL('image/jpeg',q);
+          while (data.length > 44000 && q > .25) { q -= .1; data = c.toDataURL('image/jpeg',q); }
+          if (data.length > 44000) throw new Error('This picture is too large.');
+          ok(data);
+        } catch(e) { no(e); } finally { URL.revokeObjectURL(url); }
+      };
+      img.onerror = function() { URL.revokeObjectURL(url); no(new Error('That file could not be read as a picture.')); };
+      img.src = url;
+    });
+  }
   function renderSheet() {
     var el = document.getElementById('sheet');
     var t = top();
@@ -1572,7 +1633,7 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
@@ -1613,6 +1674,39 @@ h2.h{font-size:18px}
     var m = document.getElementById('fabMenu'); if (m) m.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
   var ACT = {
+    adminPhotos: function() { if (!S.me.admin) return; pushSheet({t:'avatarAdmin'}); ACT.avatarReload(); },
+    avatarReload: function() { api('profilePhotoState', {}, false).then(function(j) { if (j) render(); }); },
+    avatarBegin: function() {
+      if (!confirm('Start a private preview visible only on this admin account?')) return;
+      api('profilePhotoPreview', {}).then(function(j) { if (j) render(); });
+    },
+    avatarRelease: function() {
+      if (!confirm('Release all saved profile pictures to the group and allow members to change their own pictures?')) return;
+      api('profilePhotoRelease', {}).then(function(j) { if (j) { render(); toast('Profile pictures are now live.'); } });
+    },
+    avatarPick: function(pid) {
+      if (!canEditAvatar(pid)) return;
+      var key = KEY, inp = document.createElement('input');
+      inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
+      inp.oncancel = function() { inp.remove(); };
+      inp.onchange = function() {
+        var file = inp.files && inp.files[0]; inp.remove(); if (!file) return;
+        cropAvatar(file).then(function(data) {
+          if (KEY !== key || !canEditAvatar(pid)) return;
+          photoDraft = {pid:pid,data:data,key:key};
+          var t = top(); if (t && t.t === 'avatarCrop') { t.pid = pid; renderSheet(); } else pushSheet({t:'avatarCrop',pid:pid});
+        }).catch(function(e) { toast(e.message,true); });
+      };
+      document.body.appendChild(inp); inp.click();
+    },
+    avatarSave: function(pid) {
+      var d = photoDraft; if (!d || d.pid !== pid || d.key !== KEY || !canEditAvatar(pid)) return;
+      api('profilePhotoSave',{pid:pid,data:d.data}).then(function(j) { if (j) { photoDraft = null; if (top() && top().t === 'avatarCrop') ACT.closeSheet(); else render(); toast('Picture saved.'); } });
+    },
+    avatarRemove: function(pid) {
+      if (!canEditAvatar(pid) || !confirm('Remove this profile picture and restore initials?')) return;
+      api('profilePhotoSave',{pid:pid,remove:true}).then(function(j) { if (j) { render(); toast('Picture removed.'); } });
+    },
     refresh: function () { refresh(false); },
     syncNow: function () {
       var b = document.getElementById('syncBtn'); b.textContent = 'Syncing';
@@ -2169,6 +2263,7 @@ h2.h{font-size:18px}
 
   // ---------- start ----------
   function start() {
+    if (photoKey !== KEY) { photoState = null; photoDraft = null; photoKey = ''; }
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
