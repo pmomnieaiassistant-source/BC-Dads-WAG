@@ -238,7 +238,7 @@ h2.h{font-size:18px}
   var savedKey = lsGet('bcd_key') || '';
   var KEY = urlKey || savedKey;
   if (urlKey) {
-    if (urlKey !== savedKey) lsSet('bcd_state', '');
+    if (urlKey !== savedKey) { lsSet('bcd_state', ''); lsSet('bcd_avatar_cache_v2', ''); }
     lsSet('bcd_key', urlKey);
   }
   // The key stays in the address on purpose: "Add to Home Screen" saves the address, key included.
@@ -247,22 +247,100 @@ h2.h{font-size:18px}
   function freshLog() { return { date: '', type: 'Strength', minutes: 40, effort: 'Hard', note: '', editId: '', noteOnly: false, forPid: '', earlier: false }; }
 
   var S = null;                       // latest state from the server
-  // Photos are deliberately kept in memory, never in bcd_state/localStorage.
-  var photoState = null, photoKey = '', photoSeq = 0, photoDraft = null;
+  // Private previews never touch persistent storage. Published avatars have a separate, account-bound cache.
+  var photoState = null, photoKey = '', photoSeq = 0, photoDraft = null, photoPending = null;
+  var PHOTO_CACHE = 'bcd_avatar_cache_v2';
   function photoInfo() { return photoKey === KEY ? photoState : null; }
+  function validAvatar(d) { return typeof d === 'string' && d.length <= 44000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(d); }
   function avatarData(pid) {
     var p = photoInfo(), d = p && p.photos && p.photos[pid];
-    return typeof d === 'string' && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(d) ? d : '';
+    return validAvatar(d) ? d : '';
   }
-  function canEditAvatar(pid) { var p = photoInfo(); return !!(p && (p.canManage || (p.live && S.me.pid === pid))); }
-  function applyPhotoState(j, requestKey, n) {
-    if (requestKey !== KEY || n < photoSeq || !j.profilePhotos) return;
-    photoKey = requestKey; photoSeq = n; photoState = j.profilePhotos;
-    // Update visible circles without redrawing a comment or other text being entered.
-    document.querySelectorAll('.av[data-a="profile"]').forEach(function(el) {
-      var pid = el.getAttribute('data-id'), d = avatarData(pid), p = who(pid);
-      var ini = (p && p.initials ? p.initials : p ? p.name.substring(0,2) : '?').toUpperCase().substring(0,3);
-      el.innerHTML = d ? '<img alt="" src="' + esc(d) + '">' : esc(ini);
+  function canEditAvatar(pid) { var p = photoInfo(); return !!(p && (p.canManage || (p.live && S && S.me.pid === pid))); }
+  function photoCacheCandidate() {
+    var p = photoInfo();
+    if (p) return {live:p.live,preview:p.preview,versions:p.versions || {},photos:p.photos || {}};
+    // A disk cache is only a candidate, never rendered until the server confirms live access.
+    if (!S || !S.me) return null;
+    try {
+      var c = JSON.parse(lsGet(PHOTO_CACHE) || 'null');
+      return c && c.pid === S.me.pid && c.versions && c.photos ? {live:true,preview:false,versions:c.versions,photos:c.photos} : null;
+    } catch(e) { return null; }
+  }
+  function knownAvatars(c) {
+    var known = Object.create(null);
+    if (c) Object.keys(c.versions || {}).forEach(function(pid) {
+      var v = c.versions[pid];
+      if (typeof v === 'string' && v && validAvatar(c.photos[pid])) known[pid] = v;
+    });
+    return known;
+  }
+  function mergeAvatarResponse(p,c) {
+    var next = {live:!!p.live,preview:!!p.preview,canStart:!!p.canStart,canManage:!!p.canManage,canRelease:!!p.canRelease,versions:Object.create(null),photos:Object.create(null)};
+    if (!next.live && !next.preview) return next;
+    var incoming = p.photos || {};
+    if (!p.versions || typeof p.versions !== 'object') {
+      // Legacy backend: full map, no persistent version cache.
+      Object.keys(incoming).forEach(function(pid) { if (validAvatar(incoming[pid])) next.photos[pid] = incoming[pid]; });
+      return next;
+    }
+    Object.keys(p.versions).forEach(function(pid) {
+      var v = p.versions[pid]; if (typeof v !== 'string' || !v) return;
+      next.versions[pid] = v;
+      if (validAvatar(incoming[pid])) next.photos[pid] = incoming[pid];
+      else if (c && (next.live || (!c.live && c.preview)) && c.versions[pid] === v && validAvatar(c.photos[pid])) next.photos[pid] = c.photos[pid];
+    });
+    return next;
+  }
+  function photoSignature(p) {
+    if (!p) return '';
+    return JSON.stringify([p.live,p.preview,p.canStart,p.canManage,p.canRelease,Object.keys(p.versions || {}).sort().map(function(k){return [k,p.versions[k],!!p.photos[k]];})]);
+  }
+  function persistPublishedAvatars(p) {
+    if (!S || !S.me || lsGet('bcd_key') !== KEY) return;
+    if (!p.live || !Object.keys(p.versions).length) { if (lsGet(PHOTO_CACHE)) lsSet(PHOTO_CACHE,''); return; }
+    var current;
+    try { current = JSON.parse(lsGet(PHOTO_CACHE) || 'null'); } catch(e) {}
+    var keys = Object.keys(p.photos);
+    if (current && current.pid === S.me.pid && Object.keys(current.photos || {}).length === keys.length &&
+        keys.every(function(k){return current.versions && current.versions[k] === p.versions[k] && current.photos[k] === p.photos[k];})) return;
+    lsSet(PHOTO_CACHE,JSON.stringify({pid:S.me.pid,versions:p.versions,photos:p.photos}));
+  }
+  function applyPhotoState(j, requestKey, n, candidate) {
+    if (requestKey !== KEY || n < photoSeq || !j.profilePhotos || !S) return false;
+    var prev = photoInfo(), next = mergeAvatarResponse(j.profilePhotos,candidate);
+    var changed = photoSignature(prev) !== photoSignature(next) ||
+      Object.keys(next.photos).some(function(k){return !prev || prev.photos[k] !== next.photos[k];}) ||
+      !!(prev && Object.keys(prev.photos).length !== Object.keys(next.photos).length);
+    photoKey = requestKey; photoSeq = n; photoState = next;
+    if (changed || !next.live) persistPublishedAvatars(next);
+    if (changed) {
+      // Update only circles, not the feed or a comment being typed.
+      document.querySelectorAll('.av[data-a="profile"]').forEach(function(el) {
+        var pid = el.getAttribute('data-id'), d = avatarData(pid), p = who(pid);
+        var ini = (p && p.initials ? p.initials : p ? p.name.substring(0,2) : '?').toUpperCase().substring(0,3);
+        var img = el.querySelector('img');
+        if (d) { if (!img || img.getAttribute('src') !== d) el.innerHTML = '<img alt="" src="' + esc(d) + '">'; }
+        else if (img || el.textContent !== ini) el.textContent = ini;
+      });
+      var t = top();
+      if (!typing() && t && (t.t === 'admin' || t.t === 'avatarAdmin')) renderSheet();
+      else if (!typing() && !t && ui.tab === 'me') render();
+    }
+    return Object.keys(next.versions).some(function(k){return !validAvatar(next.photos[k]);});
+  }
+  function refreshAvatars() {
+    if (!KEY || !S || ui.busy || photoPending) return;
+    var key = KEY;
+    var work = api('profilePhotoState',{},true);
+    photoPending = work;
+    work.then(function(j) {
+      if (photoPending === work) photoPending = null;
+      if (key === KEY && j && j._missingAvatars && !ui.busy) {
+        // A published cache must not seed a newly private preview. Fetch its missing data once.
+        var retry = api('profilePhotoState',{},true); photoPending = retry;
+        retry.then(function(){if (photoPending === retry) photoPending = null;});
+      }
     });
   }
   var ui = { fb: '', pick: null, news: [], newsDone: false, tab: 'feed', filter: 'all', open: {}, stack: [], busy: false, lastPaid: null, profiles: {}, scrollY: 0, log: freshLog(), bet: null, betPick: null };
@@ -373,10 +451,12 @@ h2.h{font-size:18px}
   // ---------- server ----------
   function api(action, data, quiet, opts) {
     opts = opts || {};
-    var body = { k: KEY, action: action }, requestKey = KEY;
+    var body = { k: KEY, action: action, photoProtocol: 2 }, requestKey = KEY;
     var t = top();
     if (t && t.t === 'profile' && action !== 'profile') body.profile = t.pid;
     for (var k in (data || {})) body[k] = data[k];
+    var photoCandidate = /^profilePhoto/.test(action) ? photoCacheCandidate() : null;
+    if (/^profilePhoto/.test(action)) body.known = knownAvatars(photoCandidate);
     // Only actions that change something lock the screen. A plain refresh never blocks taps.
     var lock = !quiet && !opts.noLock && action !== 'state', n = ++apiSeq, finished = false;
     function finish() { if (finished) return; finished = true; if (!quiet) setBusy(-1, lock); }
@@ -395,14 +475,14 @@ h2.h{font-size:18px}
         if (j.ok && j.state && !keep && !opts.noState) delete j.state;
         if (keep) apiApplied = n;
         if (!j.ok) {
-          if (j.error === 'bad_key') { photoState = null; photoDraft = null; photoKey = ''; S = null; closeAll(); lsSet('bcd_state', ''); KEY = ''; lsSet('bcd_key', ''); renderSheet(); renderKeyScreen('That code was not recognized.'); return null; }
+          if (j.error === 'bad_key') { photoState = null; photoDraft = null; photoKey = ''; photoPending = null; S = null; closeAll(); lsSet(PHOTO_CACHE,''); lsSet('bcd_state', ''); KEY = ''; lsSet('bcd_key', ''); renderSheet(); renderKeyScreen('That code was not recognized.'); return null; }
           toast(j.error || 'Something went wrong.', true); return null;
         }
         if (keep) { S = j.state; easyPinApply(); lsSet('bcd_state', JSON.stringify(S)); }
-        if (j.ok && (keep || !j.state) && S) {
-          var beforePhoto = photoInfo();
-          applyPhotoState(j, requestKey, n);
-          if (!beforePhoto && photoInfo() && top() && top().t === 'admin' && !typing()) renderSheet();
+        if (j.profilePhotos && S) j._missingAvatars = applyPhotoState(j, requestKey, n, photoCandidate);
+        // Protocol 2: no image work on the critical state-refresh path. Legacy servers still return the full map.
+        if (action === 'state' && j.profilePhotoProtocol === 2 && !j.profilePhotos && S) {
+          setTimeout(function(){if (requestKey === KEY) refreshAvatars();},0);
         }
         if (j.profile) ui.profiles[j.profile.pid] = j.profile;
         var news = (j.badgeNews || []).map(function (n) { return n.text || n.title || ''; });
@@ -1709,10 +1789,11 @@ h2.h{font-size:18px}
     slider.oninput = function() { avatarCropZoom(d,Number(slider.value),0,0,0,0); redrawAvatarCrop(); };
   }
   function encodeAvatarCrop(d) {
-    var c = document.createElement('canvas'); c.width = c.height = 192;
+    var c = document.createElement('canvas'); c.width = c.height = 128;
     drawAvatarCrop(d,c);
-    var q = .86, data = c.toDataURL('image/jpeg',q);
-    while (data.length > 44000 && q > .25) { q -= .1; data = c.toDataURL('image/jpeg',q); }
+    var q = .85, data = c.toDataURL('image/jpeg',q);
+    // 16,000 base64 characters represent about 12 KB of JPEG bytes.
+    while (data.length > 16000 && q > .25) { q -= .1; data = c.toDataURL('image/jpeg',q); }
     if (data.length > 44000 || !/^data:image\/jpeg;base64,/.test(data)) throw new Error('This picture could not be saved. Choose another photo.');
     return data;
   }
@@ -1819,7 +1900,7 @@ h2.h{font-size:18px}
       var b = document.getElementById('syncBtn'); b.textContent = 'Syncing';
       api('syncNow', {}).then(function (j) { b.textContent = 'Sync'; if (j) render(); });
     },
-    saveKey: function () { var v = val('keyInput'); if (!v) return; var m = v.match(/[?&]k=([^&\s]+)/), next = m ? m[1] : v; if (next !== KEY) { S = null; closeAll(); ui.profiles = {}; photoState = null; photoKey = ''; lsSet('bcd_state',''); } KEY = next; lsSet('bcd_key', KEY); start(); },
+    saveKey: function () { var v = val('keyInput'); if (!v) return; var m = v.match(/[?&]k=([^&\s]+)/), next = m ? m[1] : v; if (next !== KEY) { S = null; closeAll(); ui.profiles = {}; photoState = null; photoKey = ''; photoPending = null; lsSet(PHOTO_CACHE,''); lsSet('bcd_state',''); } KEY = next; lsSet('bcd_key', KEY); start(); },
     tab: function (id) { ui.tab = id; ui.lastPaid = null; closeAll(); render(); view.scrollTop = 0; },
     filter: function (id) { ui.filter = id; render(); },
     toggleC: function (id) { ui.open[id] = !ui.open[id]; render(); var f = document.getElementById(id === 'pay' ? 'payAmt' : (id.indexOf('pot') === 0 ? 'pot-' + id.substring(3) : 'c-' + id)); if (f && ui.open[id]) f.focus(); },
