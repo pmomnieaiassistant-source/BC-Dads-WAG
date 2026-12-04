@@ -59,7 +59,12 @@ header.top{flex:none}
 .av{width:40px;height:40px;border-radius:999px;color:#fff;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;flex:none;border:0;padding:0}
 .av.lg{width:56px;height:56px;font-size:19px}
 .av img{width:100%;height:100%;border-radius:50%;object-fit:cover;display:block}
-.avatar-preview{width:120px;height:120px;display:block;border-radius:50%;object-fit:cover;margin:12px auto;border:2px solid var(--line2)}
+.avatar-crop-stage{width:100%;max-width:320px;aspect-ratio:1;margin:12px auto;position:relative;overflow:hidden;background:#090b0e;border-radius:16px;touch-action:none}
+.avatar-crop-stage canvas{width:100%;height:100%;display:block;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
+.avatar-crop-stage canvas:active{cursor:grabbing}
+.avatar-crop-mask{position:absolute;inset:0;border-radius:50%;box-shadow:0 0 0 160px rgba(0,0,0,.68),inset 0 0 0 2px rgba(255,255,255,.8);pointer-events:none}
+.avatar-crop-controls{display:flex;align-items:center;gap:12px}.avatar-crop-controls input{flex:1;min-width:0;accent-color:var(--lime);padding:0;width:100%;height:44px}
+.avatar-crop-controls .pill{min-width:44px;min-height:44px}.avatar-crop-thumb{width:56px;height:56px;border-radius:50%;flex:none}
 .avatar-photo-list>div{flex-wrap:wrap}.avatar-photo-list .pill{min-height:44px}
 .nm{background:none;border:0;padding:0;font:inherit;font-weight:700;color:inherit;text-align:left}
 .stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -1597,27 +1602,101 @@ h2.h{font-size:18px}
   }
   function avatarCropSheet(pid) {
     var d = photoDraft;
-    if (!d || d.pid !== pid || d.key !== KEY) return sheetWrap('Preview picture', '<p class="sub">Choose a photo again.</p>', '');
-    return sheetWrap('Preview picture', '<div class="card col"><b style="text-align:center">' + esc(person(pid)) + '</b><img class="avatar-preview" alt="Circular profile picture preview" src="' + esc(d.data) + '"><p class="sub" style="text-align:center">This is how the picture will look in the app. The image is center-cropped to fit the circle.</p><button class="btn ghost" data-a="avatarPick" data-id="' + esc(pid) + '">Choose another photo</button></div>', '<button class="btn" data-a="avatarSave" data-id="' + esc(pid) + '">Save picture</button>');
+    if (!d || d.pid !== pid || d.key !== KEY) return sheetWrap('Adjust picture', '<p class="sub">Choose a photo again.</p>', '');
+    return sheetWrap('Adjust picture', '<div class="card col"><b style="text-align:center">' + esc(person(pid)) + '</b>' +
+      '<div class="avatar-crop-stage"><canvas id="avatarCropCanvas" width="512" height="512" tabindex="0" aria-label="Crop picture. Drag to move, pinch to zoom, or use arrow keys to position."></canvas><div class="avatar-crop-mask"></div></div>' +
+      '<p class="sub" style="text-align:center">Drag the photo to center the face. Pinch or use the slider to zoom.</p>' +
+      '<div class="avatar-crop-controls"><button class="pill" data-a="avatarZoom" data-id="-1" aria-label="Zoom out">−</button><input id="avatarCropZoom" type="range" min="1" max="8" step="0.01" value="' + d.zoom + '" aria-label="Picture zoom"><button class="pill" data-a="avatarZoom" data-id="1" aria-label="Zoom in">+</button></div>' +
+      '<div class="row"><canvas id="avatarCropThumb" class="avatar-crop-thumb" width="112" height="112" aria-label="Actual avatar preview"></canvas><span class="sub grow">Avatar preview</span><button class="pill" data-a="avatarReset">Reset</button></div>' +
+      '<button class="btn ghost" data-a="avatarPick" data-id="' + esc(pid) + '">Choose another photo</button></div>', '<button class="btn" data-a="avatarSave" data-id="' + esc(pid) + '">Save picture</button>');
   }
-  function cropAvatar(file) {
+  function loadAvatarImage(file) {
     return new Promise(function(ok,no) {
       var url = URL.createObjectURL(file), img = new Image();
       img.onload = function() {
-        try {
-          var c = document.createElement('canvas'), side = Math.min(img.naturalWidth,img.naturalHeight);
-          if (!side) throw new Error('Could not read the picture.');
-          c.width = c.height = 192;
-          c.getContext('2d').drawImage(img,(img.naturalWidth-side)/2,(img.naturalHeight-side)/2,side,side,0,0,192,192);
-          var q = .86, data = c.toDataURL('image/jpeg',q);
-          while (data.length > 44000 && q > .25) { q -= .1; data = c.toDataURL('image/jpeg',q); }
-          if (data.length > 44000) throw new Error('This picture is too large.');
-          ok(data);
-        } catch(e) { no(e); } finally { URL.revokeObjectURL(url); }
+        URL.revokeObjectURL(url);
+        if (!img.naturalWidth || !img.naturalHeight) return no(new Error('Could not read the picture.'));
+        ok(img);
       };
       img.onerror = function() { URL.revokeObjectURL(url); no(new Error('That file could not be read as a picture.')); };
       img.src = url;
     });
+  }
+  function avatarCropBounds(d) {
+    var w = d.img.naturalWidth, h = d.img.naturalHeight, side = Math.min(w,h)/d.zoom;
+    d.cx = Math.max(side/2,Math.min(w-side/2,d.cx));
+    d.cy = Math.max(side/2,Math.min(h-side/2,d.cy));
+    return {x:d.cx-side/2,y:d.cy-side/2,side:side};
+  }
+  function avatarCropZoom(d,zoom,oldX,oldY,newX,newY) {
+    var prev = Math.min(d.img.naturalWidth,d.img.naturalHeight)/d.zoom;
+    d.zoom = Math.max(1,Math.min(8,zoom));
+    var next = Math.min(d.img.naturalWidth,d.img.naturalHeight)/d.zoom;
+    d.cx += oldX*prev-newX*next; d.cy += oldY*prev-newY*next;
+    avatarCropBounds(d);
+  }
+  function drawAvatarCrop(d,canvas) {
+    if (!canvas) return;
+    var b = avatarCropBounds(d), ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(d.img,b.x,b.y,b.side,b.side,0,0,canvas.width,canvas.height);
+  }
+  function redrawAvatarCrop() {
+    var d = photoDraft; if (!d || d.key !== KEY) return;
+    drawAvatarCrop(d,document.getElementById('avatarCropCanvas'));
+    drawAvatarCrop(d,document.getElementById('avatarCropThumb'));
+    var slider = document.getElementById('avatarCropZoom'); if (slider) slider.value = d.zoom;
+  }
+  function bindAvatarCrop() {
+    var d = photoDraft, canvas = document.getElementById('avatarCropCanvas'), slider = document.getElementById('avatarCropZoom');
+    if (!d || !canvas || !slider) return;
+    redrawAvatarCrop();
+    var points = {};
+    function pos(e) {
+      var b = canvas.getBoundingClientRect();
+      return {x:(e.clientX-b.left)/b.width-.5,y:(e.clientY-b.top)/b.height-.5};
+    }
+    function distance(a,b) { return Math.hypot(a.x-b.x,a.y-b.y); }
+    function mid(a,b) { return {x:(a.x+b.x)/2,y:(a.y+b.y)/2}; }
+    canvas.onpointerdown = function(e) {
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
+      if (Object.keys(points).length >= 2) return;
+      e.preventDefault(); points[e.pointerId] = pos(e);
+      try { canvas.setPointerCapture(e.pointerId); } catch (_) {}
+    };
+    canvas.onpointermove = function(e) {
+      if (!points[e.pointerId] || d !== photoDraft) return;
+      e.preventDefault();
+      var ids = Object.keys(points), old = points[e.pointerId], p = pos(e);
+      if (ids.length === 2) {
+        var other = points[ids[0] === String(e.pointerId) ? ids[1] : ids[0]];
+        var before = mid(old,other), after = mid(p,other), dist = distance(old,other);
+        if (dist > .001) avatarCropZoom(d,d.zoom*distance(p,other)/dist,before.x,before.y,after.x,after.y);
+      } else {
+        var side = Math.min(d.img.naturalWidth,d.img.naturalHeight)/d.zoom;
+        d.cx -= (p.x-old.x)*side; d.cy -= (p.y-old.y)*side;
+      }
+      points[e.pointerId] = p; redrawAvatarCrop();
+    };
+    canvas.onpointerup = canvas.onpointercancel = canvas.onlostpointercapture = function(e) { delete points[e.pointerId]; };
+    canvas.onkeydown = function(e) {
+      var delta = Math.min(d.img.naturalWidth,d.img.naturalHeight)/d.zoom*.025;
+      if (e.key === 'ArrowLeft') d.cx += delta;
+      else if (e.key === 'ArrowRight') d.cx -= delta;
+      else if (e.key === 'ArrowUp') d.cy += delta;
+      else if (e.key === 'ArrowDown') d.cy -= delta;
+      else return;
+      e.preventDefault(); redrawAvatarCrop();
+    };
+    slider.oninput = function() { avatarCropZoom(d,Number(slider.value),0,0,0,0); redrawAvatarCrop(); };
+  }
+  function encodeAvatarCrop(d) {
+    var c = document.createElement('canvas'); c.width = c.height = 192;
+    drawAvatarCrop(d,c);
+    var q = .86, data = c.toDataURL('image/jpeg',q);
+    while (data.length > 44000 && q > .25) { q -= .1; data = c.toDataURL('image/jpeg',q); }
+    if (data.length > 44000 || !/^data:image\/jpeg;base64,/.test(data)) throw new Error('This picture could not be saved. Choose another photo.');
+    return data;
   }
   function renderSheet() {
     var el = document.getElementById('sheet');
@@ -1635,6 +1714,7 @@ h2.h{font-size:18px}
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
     el.innerHTML = t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
+    if (t.t === 'avatarCrop') bindAvatarCrop();
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
   function sheetKey(t) { return t.t + ':' + (t.pid || '') + ':' + (t.id || '') + ':' + (t.week || ''); }
@@ -1666,7 +1746,7 @@ h2.h{font-size:18px}
 
   // ---------- actions ----------
   function val(id) { var el = document.getElementById(id); return el ? el.value.trim() : ''; }
-  function closeAll() { ui.stack = []; }
+  function closeAll() { ui.stack = []; photoDraft = null; }
   // The + button: tap to raise Post and Log workout, tap again (or anywhere else) to put them away.
   function setFab(on) {
     document.body.classList.toggle('fabon', on);
@@ -1684,6 +1764,14 @@ h2.h{font-size:18px}
       if (!confirm('Release all saved profile pictures to the group and allow members to change their own pictures?')) return;
       api('profilePhotoRelease', {}).then(function(j) { if (j) { render(); toast('Profile pictures are now live.'); } });
     },
+    avatarZoom: function(dir) {
+      var d = photoDraft; if (!d || d.key !== KEY) return;
+      avatarCropZoom(d,d.zoom*Math.pow(1.18,Number(dir)),0,0,0,0); redrawAvatarCrop();
+    },
+    avatarReset: function() {
+      var d = photoDraft; if (!d || d.key !== KEY) return;
+      d.zoom = 1; d.cx = d.img.naturalWidth/2; d.cy = d.img.naturalHeight/2; redrawAvatarCrop();
+    },
     avatarPick: function(pid) {
       if (!canEditAvatar(pid)) return;
       var key = KEY, inp = document.createElement('input');
@@ -1691,9 +1779,9 @@ h2.h{font-size:18px}
       inp.oncancel = function() { inp.remove(); };
       inp.onchange = function() {
         var file = inp.files && inp.files[0]; inp.remove(); if (!file) return;
-        cropAvatar(file).then(function(data) {
+        loadAvatarImage(file).then(function(img) {
           if (KEY !== key || !canEditAvatar(pid)) return;
-          photoDraft = {pid:pid,data:data,key:key};
+          photoDraft = {pid:pid,img:img,key:key,zoom:1,cx:img.naturalWidth/2,cy:img.naturalHeight/2};
           var t = top(); if (t && t.t === 'avatarCrop') { t.pid = pid; renderSheet(); } else pushSheet({t:'avatarCrop',pid:pid});
         }).catch(function(e) { toast(e.message,true); });
       };
@@ -1701,7 +1789,8 @@ h2.h{font-size:18px}
     },
     avatarSave: function(pid) {
       var d = photoDraft; if (!d || d.pid !== pid || d.key !== KEY || !canEditAvatar(pid)) return;
-      api('profilePhotoSave',{pid:pid,data:d.data}).then(function(j) { if (j) { photoDraft = null; if (top() && top().t === 'avatarCrop') ACT.closeSheet(); else render(); toast('Picture saved.'); } });
+      var data; try { data = encodeAvatarCrop(d); } catch(e) { toast(e.message,true); return; }
+      api('profilePhotoSave',{pid:pid,data:data}).then(function(j) { if (j) { if (photoDraft === d) { photoDraft = null; if (top() && top().t === 'avatarCrop') ACT.closeSheet(); else render(); } else render(); toast('Picture saved.'); } });
     },
     avatarRemove: function(pid) {
       if (!canEditAvatar(pid) || !confirm('Remove this profile picture and restore initials?')) return;
@@ -1806,6 +1895,7 @@ h2.h{font-size:18px}
       queue('deletePost', { id: id });
     },
     closeSheet: function () {
+      if (top() && top().t === 'avatarCrop') photoDraft = null;
       ui.stack.pop();
       render();
       if (!ui.stack.length) view.scrollTop = ui.scrollY || 0;
@@ -2236,7 +2326,7 @@ h2.h{font-size:18px}
     document.addEventListener('touchstart', function (e) {
       y0 = null; pull = 0;
       if (!KEY || !S || ui.busy || e.touches.length !== 1 || !atTop()) return;
-      var t = top(); if (t && (t.t === 'log' || t.t === 'bet' || t.t === 'feedback' || t.t === 'post')) return;
+      var t = top(); if (t && (t.t === 'log' || t.t === 'bet' || t.t === 'feedback' || t.t === 'post' || t.t === 'avatarCrop')) return;
       y0 = e.touches[0].clientY;
     }, { passive: true });
     document.addEventListener('touchmove', function (e) {
