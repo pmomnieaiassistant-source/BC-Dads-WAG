@@ -1480,6 +1480,7 @@ h2.h{font-size:18px}
       item('adminUsage', 'Usage', 'Who uses the app, who never has, who went back to texting, how often') +
       item('adminScrub', 'Workout matching', A ? (A.scrubKey ? 'Claude merges duplicate workouts (' + (A.scrubMode || 'apply') + '). Undo any match here' : 'Needs an Anthropic key. Tap for setup') : 'Claude merges duplicate workouts') +
       item('adminFeedback', 'Feedback inbox' + (A ? ' (' + nf + ')' : ''), 'What people sent from "Talk shit and make this app better"') +
+      item('adminPhotos', 'Profile pictures', 'Set up pictures privately, then release them to the group') +
       item('adminShare', 'Share the app', 'Text someone their personal link') + '</div>';
     return sheetWrap('Settings', h, '');
   }
