@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.25';
+var V7_VERSION = '10.26';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1179,6 +1179,11 @@ function handleApi_(req) {
   var profilePid = str_(req.profile);
   var ctx;
 
+  // Profile photos are independently authorized and never returned in the cached tracker state.
+  if (action === 'profilePhotoState' || action === 'profilePhotoSave' || action === 'profilePhotoRelease' || action === 'profilePhotoPreview') {
+    return profilePhotoApi_(me, action, req);
+  }
+
   // Admin only: Settings screen data and the personal links (read-only).
   if (action === 'adminSettings' || action === 'adminLinks') {
     var sctx = loadCtx_();
@@ -1207,7 +1212,7 @@ function handleApi_(req) {
   if (action === 'state' || action === 'profile') {
     ctx = loadCtx_();
     var out = { ok: true };
-    if (action === 'state') out.state = buildState_(me, ctx);
+    if (action === 'state') { out.state = buildState_(me, ctx); out.profilePhotos = profilePhotoState_(me, ctx.settings); }
     if (action === 'profile') profilePid = str_(req.pid);
     if (profilePid) out.profile = buildProfile_(me, ctx, profilePid);
     return out;
@@ -3809,4 +3814,58 @@ function clearWhoopConnection() {
   if (!pid) return;
   PropertiesService.getScriptProperties().deleteProperty(tokenKey_(pid));
   ui.alert('Cleared WHOOP connection for ' + pid + '.');
+}
+
+// Profile pictures: private spreadsheet storage; no publicly shared Drive links.
+// Each image is a compressed JPEG data URL below the Sheets cell limit.
+function profilePhotoState_(me, settings) {
+  var st = settings || readSettings_(), admin = isAdmin_(me, st);
+  var live = str_(st.profile_photos_live).toUpperCase() === 'TRUE', owner = str_(st.profile_photos_preview_owner);
+  var preview = admin && owner === me.pid;
+  var visible = live || preview, photos = Object.create(null);
+  if (visible) {
+    var sh = ss_().getSheetByName('Profile_Photos');
+    if (sh && sh.getLastRow() > 1) {
+      sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function(row) {
+        var data = String(row[1] || '');
+        if (data.length <= 44000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) photos[String(row[0])] = data;
+      });
+    }
+  }
+  return { live: live, preview: preview, canStart: admin && !live && !owner, canManage: admin && (live || preview), canRelease: admin && preview && !live, photos: photos };
+}
+
+function profilePhotoApi_(me, action, req) {
+  if (action === 'profilePhotoState') return { ok: true, profilePhotos: profilePhotoState_(me) };
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(25000)) return { ok: false, error: 'The tracker is busy. Try again.' };
+  try {
+    var st = readSettings_(), admin = isAdmin_(me, st), live = str_(st.profile_photos_live).toUpperCase() === 'TRUE', owner = str_(st.profile_photos_preview_owner);
+    if (action === 'profilePhotoPreview') {
+      if (!admin || live || (owner && owner !== me.pid)) throw new Error('Private preview is not available to this account.');
+      setSetting_('profile_photos_preview_owner', me.pid);
+    } else if (action === 'profilePhotoRelease') {
+      if (!admin || owner !== me.pid || live) throw new Error('Only the preview owner can release pictures.');
+      setSetting_('profile_photos_live', 'TRUE');
+    } else if (action === 'profilePhotoSave') {
+      var pid = String(req.pid || ''), allowed = live ? (pid === me.pid || admin) : (admin && owner === me.pid);
+      if (!allowed) throw new Error('You cannot change this picture.');
+      if (!readPeople_().some(function(p) { return p.pid === pid; })) throw new Error('Unknown member.');
+      var data = req.remove === true ? '' : String(req.data || '');
+      if (req.remove !== true) {
+        if (data.length > 44000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('Choose a valid JPEG profile picture.');
+        var bytes = Utilities.base64Decode(data.split(',')[1]);
+        if (bytes.length < 4 || (bytes[0] & 255) !== 255 || (bytes[1] & 255) !== 216 || (bytes[bytes.length-2] & 255) !== 255 || (bytes[bytes.length-1] & 255) !== 217) throw new Error('Invalid JPEG picture.');
+      }
+      var sh = ss_().getSheetByName('Profile_Photos');
+      if (!sh && data) { sh = ss_().insertSheet('Profile_Photos'); sh.getRange(1,1,1,3).setValues([['participant_id','jpeg_data','updated_at']]); }
+      if (sh) {
+        var last = sh.getLastRow(), row = 0;
+        if (last > 1) sh.getRange(2,1,last-1,1).getValues().forEach(function(r,i) { if (String(r[0]) === pid) row = i+2; });
+        if (!data) { if (row) sh.deleteRow(row); }
+        else { var dest = sh.getRange(row || last+1,1,1,3); dest.setNumberFormat('@'); dest.setValues([[pid,data,new Date().toISOString()]]); }
+      }
+    } else throw new Error('Unknown photo action.');
+    return { ok: true, profilePhotos: profilePhotoState_(me) };
+  } finally { lock.releaseLock(); }
 }
