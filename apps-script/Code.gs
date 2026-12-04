@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.26';
+var V7_VERSION = '10.28';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1212,7 +1212,12 @@ function handleApi_(req) {
   if (action === 'state' || action === 'profile') {
     ctx = loadCtx_();
     var out = { ok: true };
-    if (action === 'state') { out.state = buildState_(me, ctx); out.profilePhotos = profilePhotoState_(me, ctx.settings); }
+    if (action === 'state') {
+      out.state = buildState_(me, ctx);
+      // Photo protocol 2 clients fetch pictures separately (profilePhotoState with known versions).
+      if (Number(req.photoProtocol) === 2) out.profilePhotoProtocol = 2;
+      else out.profilePhotos = profilePhotoState_(me, ctx.settings);
+    }
     if (action === 'profile') profilePid = str_(req.pid);
     if (profilePid) out.profile = buildProfile_(me, ctx, profilePid);
     return out;
@@ -3818,25 +3823,119 @@ function clearWhoopConnection() {
 
 // Profile pictures: private spreadsheet storage; no publicly shared Drive links.
 // Each image is a compressed JPEG data URL below the Sheets cell limit.
-function profilePhotoState_(me, settings) {
+// Profile_Photos: A participant_id, B jpeg_data, C updated_at (also the picture's version).
+var PHOTO_RE_ = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
+var PHOTO_MAX_ = 44000;
+
+// Who may see pictures right now. Decided from Settings only, before any picture is read.
+function profilePhotoAccess_(me, settings) {
   var st = settings || readSettings_(), admin = isAdmin_(me, st);
   var live = str_(st.profile_photos_live).toUpperCase() === 'TRUE', owner = str_(st.profile_photos_preview_owner);
   var preview = admin && owner === me.pid;
-  var visible = live || preview, photos = Object.create(null);
-  if (visible) {
+  return { live: live, preview: preview, visible: live || preview,
+    canStart: admin && !live && !owner, canManage: admin && (live || preview), canRelease: admin && preview && !live };
+}
+function profilePhotoFlags_(a) {
+  return { live: a.live, preview: a.preview, canStart: a.canStart, canManage: a.canManage, canRelease: a.canRelease };
+}
+function photoOk_(data) { return data.length <= PHOTO_MAX_ && PHOTO_RE_.test(data); }
+// A stored version as text (a cell typed by hand may come back as a Date).
+function photoVer_(v) { return v instanceof Date ? v.toISOString() : str_(v); }
+
+// Older clients (no photoProtocol): every authorized picture, in full.
+function profilePhotoState_(me, settings) {
+  var a = profilePhotoAccess_(me, settings), out = profilePhotoFlags_(a), photos = Object.create(null);
+  if (a.visible) {
     var sh = ss_().getSheetByName('Profile_Photos');
     if (sh && sh.getLastRow() > 1) {
       sh.getRange(2, 1, sh.getLastRow() - 1, 2).getValues().forEach(function(row) {
         var data = String(row[1] || '');
-        if (data.length <= 44000 && /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) photos[String(row[0])] = data;
+        if (photoOk_(data)) photos[String(row[0])] = data;
       });
     }
   }
-  return { live: live, preview: preview, canStart: admin && !live && !owner, canManage: admin && (live || preview), canRelease: admin && preview && !live, photos: photos };
+  out.photos = photos;
+  return out;
+}
+
+// Protocol 2: the full manifest of authorized versions, plus only the pictures the client lacks.
+// known = { pid: version } the client already holds; a download hint only, never authorization.
+// Reads column A and C first, then column B only for the rows needed. Each data row is read
+// with its own id and version, so a picture is never paired with the wrong person or version.
+function profilePhotoStateV2_(me, settings, known, lockHeld) {
+  var a = profilePhotoAccess_(me, settings), out = profilePhotoFlags_(a);
+  out.versions = {}; out.photos = {};
+  if (!a.visible) return out;                       // nothing about pictures is read for anyone else
+  var sh = ss_().getSheetByName('Profile_Photos');
+  if (!sh || sh.getLastRow() < 2) return out;
+  known = (known && typeof known === 'object' && !Array.isArray(known)) ? known : {};
+
+  var n = sh.getLastRow() - 1;
+  var ids = sh.getRange(2, 1, n, 1).getValues(), vers = sh.getRange(2, 3, n, 1).getValues();
+  if (vers.some(function(v, i) { return str_(ids[i][0]) && !photoVer_(v[0]); })) {
+    if (!lockHeld) return profilePhotoLocked_(me, settings, known);   // backfill needs the lock
+    profilePhotoBackfill_(sh, ids, vers);
+  }
+  var rowOf = {}, ver = {};                         // last row wins, as before
+  ids.forEach(function(r, i) { var pid = str_(r[0]); if (pid) { rowOf[pid] = i + 2; ver[pid] = photoVer_(vers[i][0]); } });
+
+  var need = Object.keys(rowOf).filter(function(pid) { return str_(known[pid]) !== ver[pid]; })
+    .map(function(pid) { return rowOf[pid]; }).sort(function(x, y) { return x - y; });
+  var got = {}, shifted = false;
+  // Read the needed rows in contiguous runs (first download: one read; later: one small read per change).
+  for (var i = 0; i < need.length;) {
+    var j = i; while (j + 1 < need.length && need[j + 1] === need[j] + 1) j++;
+    var vals = sh.getRange(need[i], 1, need[j] - need[i] + 1, 3).getValues();
+    vals.forEach(function(v, k) {
+      var r = need[i] + k, pid = str_(v[0]);
+      if (rowOf[pid] !== r) { shifted = true; return; }   // a row moved (deleted) between reads
+      got[pid] = { data: String(v[1] || ''), ver: photoVer_(v[2]) };
+    });
+    i = j + 1;
+  }
+  if (shifted && !lockHeld) return profilePhotoLocked_(me, settings, known);
+
+  Object.keys(rowOf).forEach(function(pid) {
+    var g = got[pid];
+    if (!g) { out.versions[pid] = ver[pid]; return; }     // client already has this version
+    if (!g.ver || !photoOk_(g.data)) return;              // unusable cell: left out, as before
+    out.versions[pid] = g.ver;                            // version read with the data itself
+    if (str_(known[pid]) !== g.ver) out.photos[pid] = g.data;
+  });
+  return out;
+}
+// Re-read under the script lock (after a concurrent delete, or to backfill versions).
+function profilePhotoLocked_(me, settings, known) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) throw new Error('The tracker is busy. Try again.');
+  try { return profilePhotoStateV2_(me, settings, known, true); } finally { lock.releaseLock(); }
+}
+// Give rows without an updated_at a version, so pictures saved before versions keep working.
+function profilePhotoBackfill_(sh, ids, vers) {
+  vers.forEach(function(v, i) {
+    if (!str_(ids[i][0]) || photoVer_(v[0])) return;
+    var nv = nextPhotoVersion_();
+    sh.getRange(i + 2, 3).setNumberFormat('@').setValue(nv);
+    v[0] = nv;
+  });
+}
+// A new version for every write: the time, but always later than any version handed out before
+// (two writes in the same millisecond, or a clock step back, still get different versions).
+// Called only while the script lock is held.
+function nextPhotoVersion_() {
+  var props = PropertiesService.getScriptProperties();
+  var now = Date.now(), last = Date.parse(props.getProperty('PROFILE_PHOTO_LAST_VERSION') || '') || 0;
+  var t = Math.max(now, last + 1), v = new Date(t).toISOString();
+  props.setProperty('PROFILE_PHOTO_LAST_VERSION', v);
+  return v;
 }
 
 function profilePhotoApi_(me, action, req) {
-  if (action === 'profilePhotoState') return { ok: true, profilePhotos: profilePhotoState_(me) };
+  var v2 = Number(req.photoProtocol) === 2;
+  if (action === 'profilePhotoState') {
+    return v2 ? { ok: true, profilePhotoProtocol: 2, profilePhotos: profilePhotoStateV2_(me, null, req.known, false) }
+              : { ok: true, profilePhotos: profilePhotoState_(me) };
+  }
   var lock = LockService.getScriptLock();
   if (!lock.tryLock(25000)) return { ok: false, error: 'The tracker is busy. Try again.' };
   try {
@@ -3853,7 +3952,7 @@ function profilePhotoApi_(me, action, req) {
       if (!readPeople_().some(function(p) { return p.pid === pid; })) throw new Error('Unknown member.');
       var data = req.remove === true ? '' : String(req.data || '');
       if (req.remove !== true) {
-        if (data.length > 44000 || !/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(data)) throw new Error('Choose a valid JPEG profile picture.');
+        if (!photoOk_(data)) throw new Error('Choose a valid JPEG profile picture.');
         var bytes = Utilities.base64Decode(data.split(',')[1]);
         if (bytes.length < 4 || (bytes[0] & 255) !== 255 || (bytes[1] & 255) !== 216 || (bytes[bytes.length-2] & 255) !== 255 || (bytes[bytes.length-1] & 255) !== 217) throw new Error('Invalid JPEG picture.');
       }
@@ -3863,9 +3962,10 @@ function profilePhotoApi_(me, action, req) {
         var last = sh.getLastRow(), row = 0;
         if (last > 1) sh.getRange(2,1,last-1,1).getValues().forEach(function(r,i) { if (String(r[0]) === pid) row = i+2; });
         if (!data) { if (row) sh.deleteRow(row); }
-        else { var dest = sh.getRange(row || last+1,1,1,3); dest.setNumberFormat('@'); dest.setValues([[pid,data,new Date().toISOString()]]); }
+        else { var dest = sh.getRange(row || last+1,1,1,3); dest.setNumberFormat('@'); dest.setValues([[pid,data,nextPhotoVersion_()]]); }
       }
     } else throw new Error('Unknown photo action.');
-    return { ok: true, profilePhotos: profilePhotoState_(me) };
+    return v2 ? { ok: true, profilePhotoProtocol: 2, profilePhotos: profilePhotoStateV2_(me, null, req.known, true) }
+              : { ok: true, profilePhotos: profilePhotoState_(me) };
   } finally { lock.releaseLock(); }
 }
