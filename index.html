@@ -1460,6 +1460,19 @@ h2.h{font-size:18px}
     return srv > loc ? srv : loc;
   }
   function easyLoggedToday() { var d = easyToday(); return S.feed.some(function (f) { return f.kind === 'w' && f.pid === S.me.pid && f.date === d; }); }
+  // One-off welcome for Osipow (p009): shows on every open until his WHOOP is connected.
+  function powDue() { return !!(S && S.me && S.me.pid === 'p009' && S.me.whoop !== 'connected'); }
+  function maybePow() {
+    if (!powDue() || ui.powOpen || ui.stack.length) return false;
+    ui.powOpen = true; pushSheet({ t: 'pow' }); return true;
+  }
+  function powSheet() {
+    return sheetWrap('', '<div class="col" style="gap:18px;align-items:stretch;justify-content:center;min-height:62vh;text-align:center">' +
+      '<h2 style="font-size:30px;line-height:1.2">Welcome to Whoop Pow.</h2>' +
+      '<p style="font-size:20px">-Love, the Boys</p>' +
+      '<button class="btn" data-a="powSync" style="font-size:20px;min-height:64px">' + (S.me.whoop === 'reconnect' ? 'Reconnect my WHOOP' : 'Sync my WHOOP') + '</button>' +
+      '<button class="link" data-a="powClose">Not now</button></div>', '');
+  }
   function maybeEasy() {
     if (!S || !S.me.easy || ui.easyOpen || ui.stack.length) return false;
     if (easyLoggedToday()) return false;
@@ -1812,7 +1825,7 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'pow' ? powSheet() : t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (t.t === 'avatarCrop') bindAvatarCrop();
     if (y) document.getElementById('sheetBody').scrollTop = y;
@@ -1999,6 +2012,7 @@ h2.h{font-size:18px}
       ui.stack.pop();
       render();
       if (!ui.stack.length) view.scrollTop = ui.scrollY || 0;
+      if (ui.powOpen && !ui.stack.length) { ui.powOpen = false; if (!maybeEasy()) showNews(); return; }
       if (ui.easyOpen && !ui.stack.length) easyDone();
     },
     week: function (id) { pushSheet({ t: 'week', week: parseInt(id, 10) }); },
@@ -2050,6 +2064,8 @@ h2.h{font-size:18px}
     // OK on the confirm: the app behind it is already in normal mode, so it just closes.
     easyOffOk: function () { ui.easyOpen = false; closeAll(); render(); showNews(); },
     easyClose: function () { closeAll(); render(); easyDone(); },
+    powSync: function () { ACT.connect(); },
+    powClose: function () { ui.powOpen = false; closeAll(); render(); if (!maybeEasy()) showNews(); },
     easyLog: function () {
       // One easy log at a time: a second tap within 20 seconds (or a tap that lands on the feed's button as the splash closes) does nothing.
       if (ui.easyBusy || (ui.easyAt && Date.now() - ui.easyAt < 20000)) return;
@@ -2459,7 +2475,7 @@ h2.h{font-size:18px}
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
-    refresh(false).then(function () { if (!maybeEasy()) showNews(); pushRefresh(); });
+    refresh(false).then(function () { if (!maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
   }
   // ---------- getting new versions onto the phone quickly ----------
   // A home-screen app can sit in the background for days without reloading. So: check for a new version whenever the app
@@ -2488,7 +2504,11 @@ h2.h{font-size:18px}
     if (document.hidden) { ui.hiddenAt = Date.now(); return; }
     if (KEY && S) {
       var away = ui.hiddenAt ? Date.now() - ui.hiddenAt : 0;
-      refresh(true).then(function () { if (away > 3 * 60 * 1000) maybeEasy(); });
+      refresh(true).then(function () {
+        // Back from linking WHOOP: put the welcome away once it is connected.
+        if (ui.powOpen && !powDue()) { ui.powOpen = false; closeAll(); render(); toast('WHOOP connected. Welcome, Pow.'); return; }
+        if (away > 3 * 60 * 1000 && !maybePow()) maybeEasy();
+      });
     }
   });
   setInterval(function () { if (!document.hidden && KEY && S && !ui.busy) refresh(true); }, 90000);
