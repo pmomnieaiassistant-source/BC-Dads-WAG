@@ -677,8 +677,8 @@
     persist(); render();
     setTimeout(load, 6000);   // pick up the saved photo
   }
-  A.sesSay = (id, el) => { const i = ovOf(el).box.querySelector('#pgCmIn'), t = i.value.trim(); if (!t) return toast('Write a comment first'); sesPost(id, t, null); };
-  A.sesPhoto = async (id, el) => { const t = (ovOf(el).box.querySelector('#pgCmIn').value || '').trim(), ph = await W().pickPhoto(); if (ph) sesPost(id, t, ph); };
+  A.sesSay = (id, el) => { const i = ovOf(el).box.querySelector('#pgCmIn'), t = i.value.trim(); if (!t) return toast('Write a comment first'); i.value=''; sesPost(id, t, null); };
+  A.sesPhoto = async (id, el) => { const o=ovOf(el), t=(o.box.querySelector('#pgCmIn').value||'').trim(), ph=await W().pickPhoto(); if(ph){const input=o.box.querySelector('#pgCmIn');if(input&&input.value.trim()===t)input.value='';sesPost(id,t,ph);} };
   A.sesCmDel = async v => {
     const [id, cid] = v.split('|');
     const r = await ask({ title: 'Delete this comment?', buttons: [{ label: 'Cancel', v: 'no', cls: 'gray' }, { label: 'Delete', v: 'yes', cls: 'danger' }] });
