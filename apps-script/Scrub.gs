@@ -26,8 +26,8 @@ var SCRUB_SYSTEM =
   'The same real-world workout often shows up in more than one source. You get small clusters of ONE person\'s workouts that are close together in time. ' +
   'For each cluster decide which rows are the very same workout session and should be merged into one.\n\n' +
   'Rules:\n' +
-  '- Merge only when it is clearly one session: similar start time (allow for a late-night workout landing on the next day in UTC), similar length, and a compatible kind of activity. A Peloton ride and a cycling or ride row are the same thing; "Strength", "Weightlifting" and "Functional Fitness" can be the same; a walk and a run are not.\n' +
-  '- For app entries, submitted_at is the time the human saved the entry, not a workout start. When submitted within 10 minutes after a WHOOP end, with comparable duration (at least 75% overlap in lengths) and no incompatible activity or competing candidate, this is strong evidence of a duplicate, even when WHOOP says generic activity. Do not treat a backdated submission or guessed time as an actual start. Consider other nearby sessions and explicit no-merge choices.\n' +
+  '- Merge only when it is clearly one session: similar actual timing (allow for a late-night workout landing on the next day in UTC) and a compatible kind of activity. Duration is secondary: a human may estimate incorrectly, so never reject a clear time match just because the durations differ. WHOOP is the authoritative duration when matched. A Peloton ride and a cycling or ride row are the same thing; "Strength", "Weightlifting" and "Functional Fitness" can be the same; a walk and a run are not.\n' +
+  '- For app entries, submitted_at is the time the human saved the entry, not a workout start. When submitted within 10 minutes after a WHOOP end, with no incompatible activity or competing candidate, this is strong evidence of a duplicate even when WHOOP says generic activity or the entered duration differs substantially. Do not treat a backdated submission or guessed time as an actual start. Consider other nearby sessions and explicit no-merge choices.\n' +
   '- Two real, separate sessions on the same day (a morning run and an evening lift) must NOT be merged, even from different sources.\n' +
   '- An "sms" row only says he worked out that day. Merge it into a real workout of the same day when there is one; otherwise leave it alone.\n' +
   '- Rows with different dates may still be the same session only if the start times show it (for example 11:40 pm and 12:30 am, or an app log entered a day late for a workout WHOOP recorded).\n' +
@@ -137,7 +137,7 @@ function scrubTimestampPair_(a, w, tz) {
   var t = Date.parse(str_(a.created_at)), en = Date.parse(str_(w.workout_end)), st = Date.parse(str_(w.workout_start));
   if (isNaN(t) || isNaN(en) || isNaN(st) || en <= st || isoOf_(new Date(t), tz) !== a._date) return null;
   var lag = (t - en) / 60000, ad = parseFloat(a.duration_minutes), wd = parseFloat(w.duration_minutes);
-  if (lag < 0 || lag > 10 || !(ad > 0 && wd > 0) || Math.min(ad, wd) / Math.max(ad, wd) < 0.75) return null;
+  if (lag < 0 || lag > 10 || !(ad > 0 && wd > 0)) return null; // timing takes precedence over manually estimated duration
   var af = scrubSportFamily_(a.activity), wf = scrubSportFamily_(w.activity);
   if (af !== 'generic' && wf !== 'generic' && af !== wf) return null;
   // An explicit start time is stronger than a submission-time inference.
@@ -145,6 +145,32 @@ function scrubTimestampPair_(a, w, tz) {
   if (!isNaN(ast) && Math.abs(ast - st) > 15 * 60000) return null;
   return { app: a, whoop: w, lag: lag };
 }
+
+// Feed pairing uses the same timing evidence as the scrubber. Manual submission is not
+// a measured start time; a late log stays available to the AI instead of being silently
+// paired to a different session just because its duration happens to match.
+function scrubFeedWhoopCost_(a,w,tz) {
+  if (str_(a.link_to)==='none' || str_(w.link_to)==='none') return null;
+  if (str_(a.link_to)) return str_(a.link_to)===w.workout_id ? -20000 : null;
+  var hit=scrubTimestampPair_(a,w,tz);
+  if (hit) return -10000+hit.lag;
+  var af=scrubSportFamily_(a.activity), wf=scrubSportFamily_(w.activity);
+  if (af!=='generic' && wf!=='generic' && af!==wf) return null;
+  var ast=Date.parse(str_(a.workout_start)), wst=Date.parse(str_(w.workout_start));
+  if (!isNaN(ast)&&!isNaN(wst)) return Math.abs(ast-wst)<=15*60000 ? -5000+Math.abs(ast-wst)/60000 : null;
+  var t=Date.parse(str_(a.created_at)), en=Date.parse(str_(w.workout_end));
+  if (!isNaN(t)&&!isNaN(en)&&isoOf_(new Date(t),tz)===a._date) return null;
+  // Legacy records without usable timing may still match by similar durations.
+  var ad=parseFloat(a.duration_minutes), wd=parseFloat(w.duration_minutes);
+  return ad>0&&wd>0&&Math.min(ad,wd)/Math.max(ad,wd)>=0.75 ? Math.abs(ad-wd) : null;
+}
+function matchedWhoopMinutes_(manual,wearable) {
+  var m=wearable&&parseFloat(wearable.duration_minutes);
+  if (m>0&&isFinite(m)) return m;
+  var own=parseFloat(manual.duration_minutes);
+  return own>0&&isFinite(own)?own:null;
+}
+
 function scrubTimestampPairs_(ctx, days, undone) {
   var cutoff = dayNum_(addDays_(ctx.today, -days)), buckets = {}, out = [];
   ctx.workouts.forEach(function(w) {
@@ -220,21 +246,21 @@ function scrubRun_(ctx) {
     var now = nowIso_(), logRows = [], matched = {}, todo = [];
     // Deterministic high-confidence cases use the same audit/undo path, respecting suggest/off mode.
     scrubTimestampPairs_(ctx, days, undone).forEach(function(p) {
-      var fp = 'timestamp-v1:' + scrubHash_([p.app.workout_id,p.whoop.workout_id,p.app.created_at,p.whoop.workout_end,p.app.duration_minutes,p.whoop.duration_minutes].join('|'));
+      var fp = 'timestamp-v2:' + scrubHash_([p.app.workout_id,p.whoop.workout_id,p.app.created_at,p.whoop.workout_end,p.app.duration_minutes,p.whoop.duration_minutes].join('|'));
       if (seen[fp]) return;
       var action = mode === 'apply' ? 'merged' : 'suggested';
       if (action === 'merged') { p.whoop.merged_into=p.app.workout_id; updateRow_(TAB.WORKOUTS,p.whoop._row,p.whoop); res.merged++; }
       else res.suggested++;
       matched[p.app.workout_id]=true; matched[p.whoop.workout_id]=true;
       res.asked++;
-      logRows.push({log_id:'sc_'+shortId_(),created_at:now,participant_id:p.app.participant_id,status:action,primary_id:p.app.workout_id,duplicate_ids:p.whoop.workout_id,confidence:'high',reason:'Manual entry saved '+Math.round(p.lag*10)/10+' min after WHOOP ended; similar duration, compatible activity, unique same-day pair.',fingerprint:fp});
+      logRows.push({log_id:'sc_'+shortId_(),created_at:now,participant_id:p.app.participant_id,status:action,primary_id:p.app.workout_id,duplicate_ids:p.whoop.workout_id,confidence:'high',reason:'Manual entry saved '+Math.round(p.lag*10)/10+' min after WHOOP ended; compatible activity, unique same-day pair. WHOOP duration takes precedence.',fingerprint:fp});
     });
     if (logRows.length) { appendRows_(TAB.SCRUB,logRows); logRun_('scrub_timestamp',res.merged,'matched='+res.asked+'; merged='+res.merged+'; suggested='+res.suggested); logRows=[]; }
     scrubClusters_(ctx, days).forEach(function(c) {
       if (c.rows.some(function(w){return matched[w.workout_id];})) return;
       // Revisit prior uncertain app/WHOOP decisions once with the new timestamps.
       var timed = c.rows.some(function(w){return str_(w.source)==='app';}) && c.rows.some(function(w){return str_(w.source)==='whoop';});
-      c.fp = (timed?'timing-v2:':'') + scrubHash_(c.rows.map(function(w) { return [w.workout_id,w.duration_minutes,w._date,w.workout_start].concat(timed?[w.workout_end,w.created_at,w.activity,w.link_to]:[]).join('~'); }).join('|'));
+      c.fp = (timed?'timing-v3:':'') + scrubHash_(c.rows.map(function(w) { return [w.workout_id,w.duration_minutes,w._date,w.workout_start].concat(timed?[w.workout_end,w.created_at,w.activity,w.link_to]:[]).join('~'); }).join('|'));
       if (!seen[c.fp] && todo.length < SCRUB_MAX_CLUSTERS) todo.push(c);
     });
     if (!todo.length) return res;

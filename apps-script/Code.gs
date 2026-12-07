@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.30';
+var V7_VERSION = '10.31';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -2445,7 +2445,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
   var mergedInto = {}, withWhoop = {};
   forcedSec.forEach(function(sec){var p=dupOf[sec.workout_id];if(str_(sec.source).toLowerCase()==='whoop' && str_(p.source).toLowerCase()!=='whoop' && !withWhoop[p.workout_id]){withWhoop[p.workout_id]=sec;mergedInto[sec.workout_id]=p;}});
   Object.keys(loggedBy).forEach(function(k) {
-    // Every logged/WHOOP pairing for the day, scored by how close the lengths are; the closest pairs are matched first.
+    // Timestamp-confirmed app/WHOOP pairs outrank duration-only matches.
     var pairs = [];
     loggedBy[k].forEach(function(lw) {
       var want = str_(lw.link_to);
@@ -2453,8 +2453,10 @@ function feedItems_(me, ctx, onlyPid, limit) {
       var ld = parseFloat(lw.duration_minutes);
       (whoopBy[k] || []).forEach(function(ww) {
         var cost;
-        if (want) { if (ww.workout_id !== want) return; cost = -1; }
-        else {
+        if (want) { if (ww.workout_id !== want) return; cost = -20000; }
+        else if (str_(lw.source).toLowerCase()==='app') {
+          cost=scrubFeedWhoopCost_(lw,ww,ctx.tz); if(cost===null)return;
+        } else {
           var wd = parseFloat(ww.duration_minutes);
           if (!isNaN(ld) && !isNaN(wd)) { if (Math.min(ld, wd) / Math.max(ld, wd) < 0.4) return; cost = Math.abs(ld - wd); }
           else cost = 1000 - num_(ww.strain, 0);   // no length to compare: prefer the biggest session
@@ -2462,6 +2464,9 @@ function feedItems_(me, ctx, onlyPid, limit) {
         pairs.push({ lw: lw, ww: ww, cost: cost });
       });
     });
+    var closeApp={},closeWhoop={};
+    pairs.forEach(function(pr){if(pr.cost<0&&pr.cost>-20000&&str_(pr.lw.source).toLowerCase()==='app'){closeApp[pr.lw.workout_id]=(closeApp[pr.lw.workout_id]||0)+1;closeWhoop[pr.ww.workout_id]=(closeWhoop[pr.ww.workout_id]||0)+1;}});
+    pairs=pairs.filter(function(pr){return pr.cost===-20000||((closeApp[pr.lw.workout_id]||0)<=1&&(closeWhoop[pr.ww.workout_id]||0)<=1);});
     pairs.sort(function(a, b) { return a.cost - b.cost || String(a.lw.created_at).localeCompare(String(b.lw.created_at)); });
     pairs.forEach(function(pr) {
       if (withWhoop[pr.lw.workout_id] || mergedInto[pr.ww.workout_id]) return;
@@ -2513,7 +2518,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
     items.push({
       id: w.workout_id, kind: 'w', pid: w.participant_id, ts: feedTime_(ww || w, ctx.tz),
       date: w._date, source: src, activity: str_(w.activity),
-      minutes: w.duration_minutes === '' ? null : Math.round(num_(w.duration_minutes, 0)),
+      minutes: (function(){var m=matchedWhoopMinutes_(w,ww);return m===null?null:Math.round(m);})(),
       strain: ww ? (ww.strain === '' ? null : num_(ww.strain, null)) : (w.strain === '' ? null : num_(w.strain, null)),
       effort: str_(w.effort), note: str_(w.note), ok: !!w._ok, editedAt: str_(w.edited_at),
       detail: (function() { var d = detailRow ? whoopDetail_(detailRow) : null, sd = sv && sv !== detailRow ? whoopDetail_(sv) : null;
@@ -2952,12 +2957,14 @@ function namesJoin_(ctx, pids) {
 // Each has t = when it happened as far as the app can tell (WHOOP start time, or when the log was posted).
 function countedWorkouts_(ctx) {
   if (ctx._counted) return ctx._counted;
-  var byKey = {}, byId = {}, folded = {};
+  var byKey = {}, byId = {}, folded = {}, foldedDuration = {};
   ctx.workouts.forEach(function(w){byId[w.workout_id]=w;});
   ctx.workouts.forEach(function(w){
-    if (str_(w.source).toLowerCase() !== 'whoop' || !str_(w.merged_into) || !isCompliant_(w,ctx.minTime,ctx.minEffort)) return;
+    if (str_(w.source).toLowerCase() !== 'whoop' || !str_(w.merged_into)) return;
     var p=byId[w.merged_into];
     if (!p || !p._ok || p._date!==w._date || p.participant_id!==w.participant_id || str_(p.source).toLowerCase()==='whoop') return;
+    if (parseFloat(w.duration_minutes)>0) {var dw=foldedDuration[p.workout_id];if(!dw||num_(w.strain,0)>num_(dw.strain,0))foldedDuration[p.workout_id]=w;}
+    if (!isCompliant_(w,ctx.minTime,ctx.minEffort))return;
     var old=folded[p.workout_id];
     if (!old || num_(w.strain,0)>num_(old.strain,0)) folded[p.workout_id]=w;
   });
@@ -2965,7 +2972,8 @@ function countedWorkouts_(ctx) {
     if (!w._ok || !w._date || !ctx.byPid[w.participant_id]) return;
     var k = w.participant_id + '|' + w._date;
     if (!byKey[k]) byKey[k] = [];
-    byKey[k].push(folded[w.workout_id] || w);
+    var dw=foldedDuration[w.workout_id];
+    byKey[k].push(folded[w.workout_id] || (dw?Object.assign({},w,{duration_minutes:matchedWhoopMinutes_(w,dw)}):w));
   });
   var out = {};
   Object.keys(byKey).forEach(function(k) {
