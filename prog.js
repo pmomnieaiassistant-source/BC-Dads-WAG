@@ -61,10 +61,11 @@
   }
   let saveT = 0;
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, hist: HIST, threads: THREADS, ai: HAS_AI, me: ME }), 200); };
-  let QUEUE = LS.get('queue', []);
+  let QUEUE = LS.get('queue', []), programRevision = 0;
   /** Rows [{t, row}] or [{t, del: id}]: applied here at once, then saved to the Sheet in the background, in order. */
   function write(ops, skipExercise = false) {
     ops = [].concat(ops).filter(Boolean);
+    if(ops.length)programRevision++;
     ops.forEach(o => { if (o.row) o.row = Object.assign({}, o.row, { updated: Date.now() }); applyOp(o); });
     persist(); render();
     QUEUE.push(...ops); LS.set('queue', QUEUE);
@@ -94,15 +95,37 @@
     })();
     return flushing;
   }
-  async function load() {
-    const j = await W().api('progState', {}, true);
-    if (!j || !j.prog) return;
-    const p = j.prog;
-    TABLES.forEach(t => S[t] = p.tables[t] || []);
-    SHARED = p.shared || []; HIST = p.history || {}; THREADS = p.threads || {}; HAS_AI = !!p.hasAi; ME = p.me || '';
-    QUEUE.forEach(applyOp);
-    LOADED = true; persist(); render(); flush();
+  let loadingProgram=null, lastProgramLoad=0, refreshPending=false;
+  function load(force=true) {
+    if(loadingProgram)return loadingProgram;
+    if(!force&&LOADED&&Date.now()-lastProgramLoad<30000)return Promise.resolve(true);
+    loadingProgram=(async()=>{
+      // Finish local writes first; don't replace an optimistic edit with a stale server snapshot.
+      if(QUEUE.length){const r=await flush();if(!r.ok||QUEUE.length)return false;}
+      const rev=programRevision, j=await W().api('progState',{},true);
+      if(!j||!j.prog||rev!==programRevision)return false;
+      const p=j.prog;
+      TABLES.forEach(t=>S[t]=p.tables[t]||[]);
+      SHARED=p.shared||[];HIST=p.history||{};THREADS=p.threads||{};HAS_AI=!!p.hasAi;ME=p.me||'';
+      QUEUE.forEach(applyOp);
+      LOADED=true;lastProgramLoad=Date.now();persist();refreshProgramViews();return true;
+    })().finally(()=>{loadingProgram=null;});
+    return loadingProgram;
   }
+  function refreshProgramViews(){
+    if(ACT||OV.some(o=>o.act)){refreshPending=true;return;}
+    const active=document.activeElement;
+    if(active&&ROOT&&ROOT.contains(active)&&/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName)){refreshPending=true;return;}
+    refreshPending=false;
+    // Only data views redraw automatically, not an editor, confirmation or exercise guide.
+    OV.forEach(o=>{if(o.live&&(o.prog||o.sid||o.picker))o.redraw();});
+    if(!OV.length&&W())W().render();
+  }
+  function refreshVisible(){
+    if(ACT||!OV.some(o=>o.prog||o.sid||o.picker))return;
+    if(FL().sessions||FL().program)load(false);
+  }
+  document.addEventListener('focusout',()=>{if(refreshPending)setTimeout(refreshProgramViews,0);});
   // The same fingerprint the server uses: one session, whoever saved it.
   function sessionKey(text) {
     const s = String(text || '').toLowerCase().replace(/\/\/.*$/mg, '').replace(/\s+/g, ' ').trim();
@@ -472,7 +495,16 @@
     wrap.className = o.full ? 'full' : 'shade';
     if (!o.full) { wrap.innerHTML = '<div class="sheet"></div>'; wrap.addEventListener('click', e => { if (e.target === wrap && !o.modal) closeOv(o); }); }
     o.el = wrap; o.box = o.full ? wrap : wrap.firstChild;
-    o.redraw = () => { const y = o.box.scrollTop; o.box.innerHTML = o.render(o); o.box.scrollTop = y; if (o.after) o.after(o); };
+    o.redraw = () => {
+      const y=o.box.scrollTop, body=o.box.querySelector('.fbody'), by=body?body.scrollTop:0;
+      const expanded=new Set(Array.from(o.box.querySelectorAll('details[data-history-id][open]')).map(d=>d.dataset.historyId));
+      const draft=o.sid?o.box.querySelector('#pgCmIn'):null, comment=draft?draft.value:null;
+      o.box.innerHTML=o.render(o);
+      o.box.scrollTop=y;const next=o.box.querySelector('.fbody');if(next)next.scrollTop=by;
+      o.box.querySelectorAll('details[data-history-id]').forEach(d=>{if(expanded.has(d.dataset.historyId))d.open=true;});
+      if(comment!==null){const input=o.box.querySelector('#pgCmIn');if(input)input.value=comment;}
+      if(o.after)o.after(o);
+    };
     root().appendChild(wrap); o.redraw(); OV.push(o);
     requestAnimationFrame(() => requestAnimationFrame(() => wrap.classList.add('in')));
     document.body.classList.add('noscroll');
@@ -550,7 +582,7 @@
   const TABS = () => [FL().sessions ? ['sessions', 'Sessions'] : null, FL().program ? ['blocks', 'Blocks'] : null, FL().program ? ['planner', 'Planner'] : null].filter(Boolean);
   const curTab = () => { const t = TABS(); return t.some(x => x[0] === PSUB) ? PSUB : (t[0] || ['sessions'])[0]; };
   function openProgram(tab) {
-    if (!LOADED) load();
+    load();
     if (tab) PSUB = tab;
     const ex = OV.find(o => o.prog); if (ex) { render(); return ex; }
     return openOv({
@@ -607,6 +639,7 @@
       ${c.notes.map(n => `<div class="ln" style="color:var(--text)">${esc(n)}</div>`).join('')}</div>`).join('')}`).join('');
   }
   A.sesOpen = (id, el, e, ctx) => {
+    load();
     openOv({
       full: true, live: true,
       render: () => {
@@ -623,7 +656,7 @@
           <div class="sec">History${hist.length ? ` <span>${hist.length}</span>` : ''}</div>
           ${hist.map(h => `<div class="pcard"><div class="row"><b class="grow">${esc(h.name)}</b><span class="small muted">${fmtNum(h.date)}</span></div>
             <div class="ln">${[h.minutes ? h.minutes + ' min' : '', h.effort].filter(Boolean).join(' · ')}${h.strain != null ? ` · <b style="color:var(--lime)">Strain ${(+h.strain).toFixed(1)}</b>` : ''}${h.hr ? ` · avg HR ${h.hr}` : ''}</div>${h.notes ? `<div class="ln" style="color:var(--text)">${esc(h.notes)}</div>` : ''}
-            ${(h.lines || []).length ? `<details style="margin-top:4px"><summary class="small" style="color:var(--lime)">What he did</summary>${h.lines.map(l => `<div class="ln"><b style="color:var(--text)">${esc(l.t)}</b> · ${esc(l.r)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="small muted">Nobody has done it yet.</div>'}
+            ${(h.lines || []).length ? `<details data-history-id="${esc(h.id)}" style="margin-top:4px"><summary class="small" style="color:var(--lime)">What he did</summary>${h.lines.map(l => `<div class="ln"><b style="color:var(--text)">${esc(l.t)}</b> · ${esc(l.r)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="small muted">Nobody has done it yet.</div>'}
           <div class="sec">Comments${thread.length ? ` <span>${thread.length}</span>` : ''}</div>
           ${thread.map(c => `<div class="pcard"><div class="row"><b class="grow">${esc(c.name)}</b><span class="small muted">${esc(W().ago(c.ts))}</span>${c.pid === ME && !c.pending ? `<a class="small" style="color:var(--mute)" data-pa="sesCmDel" data-pv="${esc(id)}|${esc(c.id)}">Delete</a>` : ''}</div>
             ${c.text ? `<div style="white-space:pre-wrap;margin-top:2px">${esc(c.text)}</div>` : ''}
@@ -1829,10 +1862,10 @@
   // back: opened from Log a workout, which stays open underneath; the back arrow returns to it.
   function startPicker({ back = false } = {}) {
     if (ACT) return openActive();
-    if (!LOADED) load();
+    load();
     let q = '';
     const o = openOv({
-      full: true,
+      full: true, picker:true,
       render: () => {
         const T = today(), planned = FL().program ? planFor(T).filter(x => x !== 'rest' && sesById(x) && dayStatus(T, x) !== 'done') : [];
         const list = library(q);
@@ -1889,7 +1922,7 @@
 
   window.WAGProg = {
     init() { if (!LOADED) load(); },
-    open: openProgram, openSessions, startPicker, meBoxes, feedCard, openFeedSession,
+    open: openProgram, openSessions, startPicker, meBoxes, feedCard, openFeedSession, refreshVisible,
     active: () => !!ACT
   };
 })();

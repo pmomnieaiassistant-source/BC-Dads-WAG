@@ -559,7 +559,7 @@ h2.h{font-size:18px}
   }
   function typing() { var a = document.activeElement; return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')); }
   function refresh(quiet) {
-    return api('state', {}, quiet).then(function (j) { if (j && j.state && !(typing() || (quiet && ui.stack.length))) render(); });
+    return api('state', {}, quiet).then(function (j) { if (j && j.state && !(typing() || (quiet && ui.stack.length))) render(); if(j && j.state && window.WAGProg) WAGProg.refreshVisible(); });
   }
   function done(j) { if (j) render(); }
 
