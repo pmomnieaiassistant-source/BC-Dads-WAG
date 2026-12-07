@@ -1888,10 +1888,23 @@
   A.woResume = () => openActive();
   A.woStart = id => startWorkout({ sessionId: id });
 
-  // The Me tab's one Planner row (sessions, blocks and the planner live inside it).
+  // The Workout tab: a workout in progress (or today's plan, Planner users only), Work out now, then the session library.
+  function workoutTab() {
+    if (!LOADED) load();
+    let h = feedCard();
+    if (!ACT) h += `<button class="btn" data-pa="woNow" style="width:100%;min-height:64px;font-size:20px">Work out now</button>`;
+    h += `<div class="row between" style="margin-top:10px"><h2 class="h">Sessions</h2><button class="pill lime" data-pa="sesImport">+ Add session</button></div>`;
+    if (!LOADED) return h + '<div class="empty">Loading sessions...</div>';
+    const list = library('');
+    if (!list.length) return h + '<div class="card"><b>No sessions yet</b><p class="sub">Add one: paste a workout in any form and it gets set up for you.</p></div>';
+    return h + '<div class="col" style="gap:10px">' + list.map(x => `<button class="card row between" data-pa="sesOpen" data-pv="${esc(x.v)}" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:2px"><b>${esc(x.s.name)}</b><span class="sub" style="font-size:13px">${sesMeta(x.s)}</span></span><span class="sub" aria-hidden="true">›</span></button>`).join('') + '</div>';
+  }
+  A.woNow = () => startPicker();
+
+  // The Me tab's one Planner row: Planner users only (sessions now live on the Workout tab).
   function meBoxes() {
     const f = FL();
-    if (!f.sessions && !f.program) return '';
+    if (!f.program) return '';
     return `<button class="card row between" data-pa="openProgram" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Planner</b><span class="sub" style="font-size:13px">Sessions, blocks and weekly plan</span></span>${f.admin ? '<span class="tag">ADMIN ONLY</span>' : ''}<span class="sub">›</span></button>`;
   }
   // In the feed (only you see it): a workout in progress, or what is planned for today.
@@ -1922,7 +1935,7 @@
 
   window.WAGProg = {
     init() { if (!LOADED) load(); },
-    open: openProgram, openSessions, startPicker, meBoxes, feedCard, openFeedSession, refreshVisible,
+    open: openProgram, openSessions, startPicker, meBoxes, feedCard, workoutTab, openFeedSession, refreshVisible,
     active: () => !!ACT
   };
 })();
