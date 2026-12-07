@@ -6,7 +6,12 @@ assert.equal(stackIndex(4,4),0);assert.equal(stackIndex(-1,4),3);assert.equal(st
 assert.equal(stackD(0,3,4),1);assert.equal(stackD(3,3,4),0);assert.equal(stackD(1,3,4),2);
 assert.equal(stackD(0,1,2),1);assert.equal(stackD(1,0,2),1);
 assert(!html.includes('ACT.hideStack(o.st.getAttribute'));
-assert(html.includes("data-a=\"hideStack\""));assert(html.includes("data-a=\"deleteStack\""));
-assert(html.includes("if(!S.me.admin)return;"));assert(html.includes("queue('adminDelete',{id:id}"));
+assert(!html.includes('deleteStack:'));assert(!html.includes('stackOptionsSheet('));
+assert(html.includes("button.setAttribute('data-a','hideStack')"));assert(html.includes('Hide from feed'));
+const posCode=html.slice(html.indexOf('  function stackPopupPosition('),html.indexOf('  function openStackPopup('));
+const pos=new Function(posCode+';return stackPopupPosition;')();
+assert.deepStrictEqual(pos(200,300,180,48,400,800),{left:110,top:240});
+assert.deepStrictEqual(pos(2,20,180,48,400,800),{left:12,top:32});
+assert.deepStrictEqual(pos(398,790,180,48,400,800),{left:208,top:730});
 assert(html.includes("},500);"));assert(html.includes("clearHold(d)"));
 console.log('Feed stack checks passed');
