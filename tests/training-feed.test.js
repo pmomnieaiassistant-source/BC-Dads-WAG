@@ -10,7 +10,7 @@ const render=(p,access)=>new Function('S','ui','window','esc',src+';return progH
 assert(render(map.w1,true).includes('Do this workout'));
 assert(!render(map.w1,false).includes('Do this workout'));
 assert(!render(map.w2,true).includes('Do this workout'));
-assert(html.includes("it.progId || it.prog ? 'IN-APP TRAINING' : 'LOGGED'"));
+assert(html.includes("it.progId || it.prog ? 'IN-APP WORKOUT' : 'LOGGED'"));
 assert(read('prog.js').includes('openFeedSession'));
 assert(read('sw.js').includes("'guided.js'"));
 console.log('Training feed replay tests passed');

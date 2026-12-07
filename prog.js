@@ -656,7 +656,8 @@
           <div class="sec">History${hist.length ? ` <span>${hist.length}</span>` : ''}</div>
           ${hist.map(h => `<div class="pcard"><div class="row"><b class="grow">${esc(h.name)}</b><span class="small muted">${fmtNum(h.date)}</span></div>
             <div class="ln">${[h.minutes ? h.minutes + ' min' : '', h.effort].filter(Boolean).join(' · ')}${h.strain != null ? ` · <b style="color:var(--lime)">Strain ${(+h.strain).toFixed(1)}</b>` : ''}${h.hr ? ` · avg HR ${h.hr}` : ''}</div>${h.notes ? `<div class="ln" style="color:var(--text)">${esc(h.notes)}</div>` : ''}
-            ${(h.lines || []).length ? `<details data-history-id="${esc(h.id)}" style="margin-top:4px"><summary class="small" style="color:var(--lime)">What he did</summary>${h.lines.map(l => `<div class="ln"><b style="color:var(--text)">${esc(l.t)}</b> · ${esc(l.r)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="small muted">Nobody has done it yet.</div>'}
+            ${h.pid === ME || FL().admin ? `<button class="btn gray sm" style="margin-top:6px;color:var(--mute)" data-pa="histDel" data-pv="${esc(h.id)}">Delete workout</button>` : ''}
+             ${(h.lines || []).length ? `<details data-history-id="${esc(h.id)}" style="margin-top:4px"><summary class="small" style="color:var(--lime)">What he did</summary>${h.lines.map(l => `<div class="ln"><b style="color:var(--text)">${esc(l.t)}</b> · ${esc(l.r)}</div>`).join('')}</details>` : ''}</div>`).join('') || '<div class="small muted">Nobody has done it yet.</div>'}
           <div class="sec">Comments${thread.length ? ` <span>${thread.length}</span>` : ''}</div>
           ${thread.map(c => `<div class="pcard"><div class="row"><b class="grow">${esc(c.name)}</b><span class="small muted">${esc(W().ago(c.ts))}</span>${c.pid === ME && !c.pending ? `<a class="small" style="color:var(--mute)" data-pa="sesCmDel" data-pv="${esc(id)}|${esc(c.id)}">Delete</a>` : ''}</div>
             ${c.text ? `<div style="white-space:pre-wrap;margin-top:2px">${esc(c.text)}</div>` : ''}
@@ -669,6 +670,19 @@
       }
     }).sid = id;
   };
+  A.histDel = async id => {
+    const r = await ask({ title: 'Permanently delete this workout?', body: 'Removes the completed workout, its feed post and associated activity. The session template and synced WHOOP/Strava records are kept.', buttons: [{ label: 'Cancel', v: 'no', cls: 'gray' }, { label: 'Delete', v: 'yes', cls: 'danger' }] });
+    if (!r || r.v !== 'yes') return;
+    if (QUEUE.length) { const saved=await flush(); if(!saved.ok || QUEUE.length) return toast('Could not sync your changes. Try again.'); }
+    await W().deleteGuidedWorkout(id);
+  };
+  function workoutDeleted(id) {
+    programRevision++;
+    S.Workouts = S.Workouts.filter(w => w.id !== id);
+    Object.keys(HIST).forEach(k => HIST[k] = HIST[k].filter(w => w.id !== id));
+    persist(); render();
+    const pending=loadingProgram; if(pending) pending.then(()=>load()); else load();
+  }
   A.sesRate = (n, el) => { const o = ovOf(el), s = byId('Sessions', o.sid); if (!s) return; write({ t: 'Sessions', row: Object.assign({}, s, { rating: s.rating === +n ? 0 : +n }) }); };
   // The session's comment thread: the app's own comments (target "ses_<id>"), with an optional photo.
   function sesPost(id, text, photo) {
@@ -1935,7 +1949,7 @@
 
   window.WAGProg = {
     init() { if (!LOADED) load(); },
-    open: openProgram, openSessions, startPicker, meBoxes, feedCard, workoutTab, openFeedSession, refreshVisible,
+    open: openProgram, openSessions, startPicker, meBoxes, feedCard, workoutTab, openFeedSession, refreshVisible, workoutDeleted,
     active: () => !!ACT
   };
 })();
