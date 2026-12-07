@@ -77,6 +77,8 @@
   function parseExercise(line) {
     const st = { raw: line.trim() };
     let s = pullMods(normalizeDuration(line.trim()), st);
+    s = s.replace(/(\d+:\d{2}|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?|min|mins|minutes?))\s*(?:\/\s*(?:side|arm|leg)|per\s+(?:side|arm|leg)|each\s+(?:side|arm|leg))\b/gi,(_,t)=>{st.side=true;st.sideEach=true;return t;});
+    s = s.replace(/\s*\(?\s*(?:switch|change)\s+(?:sides?\s+)?(?:halfway|at\s+halfway)\s*\)?\s*$/i,()=>{st.switchHalf=true;return '';});
     // load after the first "@"
     const at = s.indexOf('@');
     if (at >= 0) { st.load = parseLoad(s.slice(at + 1)); s = s.slice(0, at).trim(); }

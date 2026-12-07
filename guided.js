@@ -22,7 +22,7 @@
     const s=st||{},name=s.name||opts.name||'Movement';
     const explicit=sideName(name), each=!!(s.side||s.sideEach||opts.sideEach);
     const timed=positive(opts.duration), isStretch=/stretch|mobility|hold/i.test(name)&&! /bilateral|both sides|child.s pose/i.test(name);
-    const uni=!explicit&&(each||opts.unilateral&&opts.unilateral(s)||/\b(?:single|one|1)[ -]?(?:arm|leg)\b|\bside plank\b/i.test(name));
+    const uni=!explicit&&(each||opts.unilateral&&opts.unilateral(s)||/\b(?:single|one|1)[ -]?(?:arm|leg)\b|\bside plank\b/i.test(name)||isStretch&&/hip flexor|hamstring|quad|calf|glute|piriformis|ankle|lat stretch/i.test(name));
     const switchHalf=!!(s.switchHalf||/switch|change sides/i.test([s.desc].concat(s.notes||[]).join(' '))||isStretch&&uni);
     const reps=opts.reps!=null?String(opts.reps):s.reps!=null?String(s.reps):'';
     const make=(side,duration)=>({kind:'work',name,steps:[s],dur:duration,reps,side:side||'',set:opts.set,cell:opts.cell,round:opts.round,load:opts.load||null,desc:opts.desc||s.desc||'',target:s.amount&&s.amount.sec==null?s.amount.raw:'',notes:(opts.notes||[]).concat(s.notes||[]),countable:true});
@@ -61,7 +61,7 @@
       });
     }else if(format==='emom'||format==='intervals'){
       cols=cycle(c);const n=bonus?cols:limit(c.rounds);cells=n;
-      repeatable=!c.pyramid&&n>0;
+      repeatable=!c.pyramid&&n>0&&(format==='emom'||n%cols===0);
       for(let i=0;i<n;i++){
         const ss=slotSteps(c,i+1),round=(opts.roundOffset||0)+Math.floor(i/cols);
         const work=format==='emom'?{sec:c.every}:c.pyramid?(c.works||[])[i]:c.work;
@@ -74,12 +74,10 @@
           }else if(st){
             add(st,{duration:d,cell:i,round,load:st.load||c.load,fixed:true});
             // In an EMOM, finishing reps early means rest until the next fixed slot.
-            const seg=segments[segments.length-1];
-            if(seg&&st.reps&&segments.filter(x=>x.cell===i&&x.kind==='work').length===1)seg.earlyRest=true;
-            else if(seg&&st.reps)seg.confirmReps=true;
+            if(st.reps)segments.filter(x=>x.cell===i&&x.kind==='work').forEach(x=>{if(x.dur!=null)x.earlyRest=true;});
           }else grouped('EMOM',ss,d,i,round,{earlyRest:ss.some(x=>x.reps),grouped:true});
         }else{
-          if(ss.length===1)add(ss[0],{duration:d,cell:i,round,load:ss[0].load||c.load,fixed:true});
+          if(ss.length===1){add(ss[0],{duration:d,cell:i,round,load:ss[0].load||c.load,fixed:true});if(ss[0].reps&&d)segments.filter(x=>x.cell===i&&x.kind==='work').forEach(x=>x.earlyRest=true);}
           else grouped(c.title||'Interval',ss,d,i,round,{target:work&&work.raw||''});
           if(i<n-1)rest(c.restEqWork?d:c.rest,i,round,c.restOpen);
         }
