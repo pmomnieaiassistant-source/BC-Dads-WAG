@@ -191,7 +191,28 @@ nav.tabs button.on{color:var(--lime)}
 .rpick button.on{background:var(--lime);color:var(--bg)}
 .men{color:var(--lime);font-weight:700}
 .msugg{display:flex;gap:6px;flex-wrap:wrap;margin-top:6px}
-.news h2{font-size:24px;margin-top:6px}.news .md p{margin:10px 0;color:var(--soft)}.news .md ul{margin:10px 0;padding-left:20px;color:var(--soft)}.news .md li{margin:4px 0}.news .md a{color:var(--lime)}
+/* Announcements: editorial layout driven by the existing Updates message, not hard-coded to one release. */
+.news{background:var(--card);border:1px solid var(--line);border-radius:22px;padding:clamp(15px,5vw,24px);overflow-wrap:anywhere}
+.news .news-kicker{display:flex;align-items:center;gap:7px;color:var(--lime);font-size:11px;font-weight:800;letter-spacing:1.35px}
+.news .news-kicker:before{content:'';width:7px;height:7px;border-radius:50%;background:var(--lime);flex:none}
+.news h2{font-size:clamp(25px,7.5vw,34px);line-height:1.1;letter-spacing:-.8px;font-weight:850;margin:10px 0 14px}
+.news .md{font-size:15px;line-height:1.55;color:var(--soft)}
+.news .md p{margin:0 0 15px}.news .md p:last-child{margin-bottom:0}
+.news .md b{color:var(--text)}.news .md a{color:var(--lime)}
+.news .news-features{list-style:none;padding:0;margin:0 0 18px;border-bottom:1px solid var(--line2)}
+.news .news-feature{display:grid;grid-template-columns:38px minmax(0,1fr);gap:12px;align-items:start;padding:17px 0;border-top:1px solid var(--line2)}
+.news .news-feature .news-icon{width:36px;height:36px;border-radius:11px;background:#252e17;color:var(--lime);display:grid;place-items:center}
+.news .news-feature h3{font-size:16px;font-weight:800;color:var(--text);line-height:1.3;margin:0 0 5px}
+.news .news-feature .news-copy{font-size:14px;color:var(--soft);line-height:1.5}
+.news .news-example{background:#22262C;border:1px solid var(--line2);border-radius:14px;padding:15px;margin:4px 0 18px}
+.news .news-example-label{display:block;color:var(--lime);font-size:11px;font-weight:800;letter-spacing:1.2px;margin-bottom:7px}
+.news .news-example p{font-size:14px;line-height:1.55}
+.news .news-aside{border-top:1px solid var(--line2);padding-top:14px;font-size:13px;color:var(--dim)}
+.news-dismiss{font-size:12px;color:var(--dim);text-align:center;line-height:1.5;padding:0 12px}
+.news-actions{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.news-actions .btn{border-radius:14px}
+.news .md ul:not(.news-features){padding-left:18px;margin:0 0 15px}.news .md ul:not(.news-features) li{margin:4px 0}
+@media(max-width:350px){.news .news-feature{grid-template-columns:30px minmax(0,1fr);gap:9px}.news .news-feature .news-icon{width:30px;height:30px}}
 .phs{display:grid;grid-template-columns:1fr 1fr;gap:6px}.phs.one{grid-template-columns:1fr}
 .phs button{border:0;padding:0;background:#22262C;border-radius:12px;overflow:hidden;display:block}
 .phs img{width:100%;aspect-ratio:4/3;object-fit:cover;display:block}
@@ -418,12 +439,42 @@ h2.h{font-size:18px}
     return t.replace(new RegExp('(^|[^\\w@])@(' + names.join('|') + ')(?![\\w])', 'gi'), '$1<span class="men">@$2</span>');
   }
 
-  // Light formatting for What's new messages: **bold**, "- " bullets, blank lines between paragraphs, links.
+  // Announcement formatting: ordinary paragraphs, bold-led feature bullets, and **Example:** callouts.
+  // Existing Updates rows still use plain text/markdown, so new announcements need no app release.
+  function newsIcon(label) {
+    var key = String(label || '').toLowerCase(), shape;
+    if (/work out now|timer|guided|workout coach/.test(key)) shape = '<circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6m-3 0v3m5 2 2-2"/>';
+    else if (/workout you love|add session|create|ai |build/.test(key)) shape = '<path d="M9 2l1.8 5.2L16 9l-5.2 1.8L9 16l-1.8-5.2L2 9l5.2-1.8L9 2Zm10 10 1.1 3.9L24 17l-3.9 1.1L19 22l-1.1-3.9L14 17l3.9-1.1L19 12Z"/>';
+    else if (/share|tag people|group|boys/.test(key)) shape = '<path d="M16 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2m18 0v-2a4 4 0 0 0-3-3.9M16 3.1a4 4 0 0 1 0 7.8"/><circle cx="10" cy="7" r="4"/>';
+    else if (/whoop|heart|strain/.test(key)) shape = '<path d="M2 12h5l3-7 4 14 3-7h5"/>';
+    else if (/notification|reminder/.test(key)) shape = '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9m-8 12a2 2 0 0 0 4 0"/>';
+    else if (/photo/.test(key)) shape = '<rect x="3" y="5" width="18" height="15" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-9 9"/>';
+    else if (/pot|bet|ledger/.test(key)) shape = '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 9h18m-14 6h3"/>';
+    else if (/post|comment/.test(key)) shape = '<path d="M21 11.5a8.5 8.5 0 0 1-8.5 8.5 10 10 0 0 1-4-.9L3 21l1.9-5.5a8.5 8.5 0 1 1 16.1-4Z"/>';
+    else if (/reaction/.test(key)) shape = '<circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2m-7-5h.01m6 0h.01"/>';
+    else if (/tap|add/.test(key)) shape = '<circle cx="12" cy="12" r="9"/><path d="M12 8v8m-4-4h8"/>';
+    else shape = '<path d="m5 12 4 4L19 6"/>';
+    return '<span class="news-icon" aria-hidden="true"><svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">'+shape+'</svg></span>';
+  }
   function md(s) {
-    function inline(x) { return esc(x).replace(/\*\*(.+?)\*\*/g, '<b>$1</b>').replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>'); }
-    return String(s || '').split(/\n\s*\n/).map(function (p) {
-      var L = p.split('\n');
-      return L.every(function (l) { return /^\s*- /.test(l); }) ? '<ul>' + L.map(function (l) { return '<li>' + inline(l.replace(/^\s*- /, '')) + '</li>'; }).join('') + '</ul>' : '<p>' + L.map(inline).join('<br>') + '</p>';
+    function inline(x) {
+      // Escape text and URLs independently, never treat raw HTML from the Sheet as markup.
+      return String(x || '').split(/(https?:\/\/[^\s<>"']+)/g).map(function(part,i) {
+        return i % 2 ? '<a href="'+esc(part)+'" target="_blank" rel="noopener noreferrer">'+esc(part)+'</a>' : esc(part).replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+      }).join('');
+    }
+    function feature(l) {
+      var t=l.replace(/^\s*-\s+/,''), m=t.match(/^\*\*(.+?)\*\*\s*:?\s*(.*)$/);
+      if(!m) return '<li class="news-feature">'+newsIcon('')+'<div class="news-copy">'+inline(t)+'</div></li>';
+      var heading=m[1].replace(/:$/,'');
+      return '<li class="news-feature">'+newsIcon(heading)+'<div><h3>'+inline(heading)+'</h3>'+(m[2]?'<div class="news-copy">'+inline(m[2])+'</div>':'')+'</div></li>';
+    }
+    return String(s||'').trim().split(/\n\s*\n/).filter(Boolean).map(function(p) {
+      var L=p.split('\n'), example=p.match(/^\*\*Example:?\*\*\s*:?\s*([\s\S]*)$/i);
+      if(example) return '<aside class="news-example"><span class="news-example-label">EXAMPLE</span><p>'+example[1].split('\n').map(inline).join('<br>')+'</p></aside>';
+      if(L.every(function(l){return /^\s*-\s+/.test(l);})) return '<ul class="news-features">'+L.map(feature).join('')+'</ul>';
+      var aside=/^(?:The )?\*\*Ledger\*\*/i.test(p);
+      return '<p'+(aside?' class="news-aside"':'')+'>'+L.map(inline).join('<br>')+'</p>';
     }).join('');
   }
 
@@ -1754,17 +1805,17 @@ h2.h{font-size:18px}
   }
   function newsBody(u) {
     var d = /^\d{4}-\d{2}-\d{2}$/.test(u.date) ? ' \u00b7 ' + esc(dayLabel(u.date)) : '';
-    return '<div class="news"><span class="lab">WHAT\'S NEW' + d + '</span>' + (u.title ? '<h2>' + esc(u.title) + '</h2>' : '') + '<div class="md">' + md(u.message) + '</div></div>';
+    return '<article class="news"><span class="news-kicker">WHAT\'S NEW' + d + '</span>' + (u.title ? '<h2>' + esc(u.title) + '</h2>' : '') + '<div class="md">' + md(u.message) + '</div></article>';
   }
   function newsSheet() {
     var u = (ui.news || [])[0];
     if (!u) return sheetWrap("What's new", '<div class="empty">Nothing new.</div>', '');
-    return sheetWrap("What's new", newsBody(u) + '<p class="sub">Close shows it again next time. Hide puts it away for good.</p>',
-      '<div class="row" style="gap:10px"><button class="btn ghost" data-a="newsNext">Close</button><button class="btn" data-a="newsHide">Hide</button></div>');
+    return sheetWrap("What's new", newsBody(u) + '<p class="news-dismiss">Close shows it again next time. Hide puts it away for good.</p>',
+      '<div class="news-actions"><button class="btn ghost" data-a="newsNext">Close</button><button class="btn" data-a="newsHide">Hide</button></div>');
   }
   function newsAllSheet() {
     var all = S.updates || [];
-    return sheetWrap("What's new", all.length ? all.map(newsBody).join('<div style="border-top:1px solid var(--line)"></div>') : '<div class="empty">No messages yet.</div>', '');
+    return sheetWrap("What's new", all.length ? all.map(newsBody).join('') : '<div class="empty">No messages yet.</div>', '');
   }
   function feedbackSheet() {
     return sheetWrap('Talk shit', '<p class="sub">Tell us what to fix, what to add, or who is not pulling their weight. Everything you send goes straight to the person running the app.</p>' +
