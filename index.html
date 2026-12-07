@@ -200,14 +200,31 @@ nav.tabs button.on{color:var(--lime)}
 .tag.whoop-on{background:#13281D;color:#3DD68C;border-color:#13281D}
 .tag.whoop-bad{background:#2A1414;color:#FF8A80;border-color:#5A2626}
 .tag.whoop-none{color:var(--dim)}
-.stk{display:flex;flex-direction:column;gap:8px}
+.stk{position:relative;isolation:isolate;display:flex;flex-direction:column;gap:6px}
 .stkh{display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:0 2px}
-.stkr{display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;margin:0 -14px;padding:0 14px;scroll-padding:0 14px;scrollbar-width:none;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain}
-.stkr::-webkit-scrollbar{display:none}
-.stks{flex:0 0 calc(100% - 26px);scroll-snap-align:start;display:flex}
-.stks>article{flex:1;min-width:0}
-.stks .ev{flex:1}
-.stkd{display:flex;justify-content:center;align-items:center;gap:6px;min-height:14px}
+/* A real pile: the front card on top, the next two peek out underneath, cards already seen fly off to the left. */
+.stkdeck{display:grid;box-sizing:content-box;padding-bottom:16px;touch-action:pan-y;align-items:start;height:var(--dh,auto);transition:height .28s ease}
+.stk.stkdrag .stkdeck{user-select:none;-webkit-user-select:none}
+.stkdeck img{-webkit-user-drag:none}
+.sc{grid-area:1/1;display:flex;min-width:0;height:var(--dh,auto);transform-origin:50% 100%;transition:transform .32s cubic-bezier(.2,.8,.25,1),opacity .26s ease}
+.scin{flex:1;min-width:0;border:1px solid var(--line);border-radius:16px;background:var(--card);overflow:hidden;box-shadow:0 6px 18px rgba(0,0,0,.35)}
+.scin>article{height:100%}
+.scin .ev{border:0;border-radius:0;min-height:100%;box-sizing:border-box}
+.scin>*{transition:opacity .2s ease}
+.sc[data-d="0"]{z-index:10;height:auto}
+.sc[data-d="1"]{z-index:9;transform:translateY(8px) scale(.955)}
+.sc[data-d="2"]{z-index:8;transform:translateY(16px) scale(.91)}
+.sc[data-d="3"]{z-index:7;transform:translateY(16px) scale(.91);opacity:0}
+.sc[data-d="-1"]{z-index:12;transform:translateX(-118%) rotate(-9deg);opacity:0}
+.sc:not([data-d="0"]){pointer-events:none}
+.sc[data-d="1"] .scin,.sc[data-d="2"] .scin{box-shadow:0 1px 3px rgba(0,0,0,.3)}
+.sc[data-d="1"] .scin>*,.sc[data-d="2"] .scin>*,.sc[data-d="3"] .scin>*{opacity:0}
+.stkunder{grid-area:1/1;z-index:1;align-self:start;justify-self:stretch;height:var(--dh,auto);display:flex;align-items:center;justify-content:flex-end;padding:0 24px;border-radius:16px;background:var(--orange);color:#0E1013;font-weight:800;opacity:0;transition:opacity .15s}
+.stk.stkend .stkunder{opacity:1}
+.stkfoot{display:flex;justify-content:center;align-items:center;gap:10px}
+.stkfoot button{width:34px;height:34px;border-radius:50%;border:1px solid var(--line2);background:transparent;color:var(--text);font-size:18px;line-height:1;display:flex;align-items:center;justify-content:center}
+.stkfoot button:disabled{opacity:.3}
+.stkd{display:flex;align-items:center;gap:6px}
 .stkd i{width:6px;height:6px;border-radius:50%;background:var(--line2)}
 .stkd i.on{background:var(--lime)}
 .stkl{display:flex;flex-direction:column;gap:4px;margin-top:2px}
@@ -816,30 +833,80 @@ h2.h{font-size:18px}
         '<span class="sub" style="font-size:12px">' + esc(ago(L[0].ts)) + ' · swipe for each one</span></div></div></article>');
     }
     rest.forEach(function (x) { slides.push(eventCard(x)); });
-    var at = Math.min((ui.stk && ui.stk[id]) || 0, slides.length - 1), dots = '';
-    if (slides.length <= 12) for (var i = 0; i < slides.length; i++) dots += '<i class="' + (i === at ? 'on' : '') + '"></i>';
-    return '<section class="stk" data-stk="' + esc(id) + '">' +
-      '<div class="stkh"><b>' + esc(title) + '</b><span class="sub" style="font-size:12px">' + slides.length + ' cards' + (nr ? ' · ' + nr + (nr === 1 ? ' reaction' : ' reactions') : '') + (nc ? ' · ' + nc + (nc === 1 ? ' comment' : ' comments') : '') + '</span></div>' +
-      '<div class="stkr" data-stkr="' + esc(id) + '" data-n="' + slides.length + '">' + slides.map(function (c) { return '<div class="stks">' + c + '</div>'; }).join('') + '</div>' +
-      '<div class="stkd" aria-live="polite">' + dots + '<span class="sub" style="font-size:12px;margin-left:6px">' + (at + 1) + ' of ' + slides.length + '</span></div></section>';
+    var n = slides.length, at = Math.min((ui.stk && ui.stk[id]) || 0, n - 1), dots = '';
+    if (n <= 12) for (var i = 0; i < n; i++) dots += '<i class="' + (i === at ? 'on' : '') + '"></i>';
+    return '<section class="stk" data-stk="' + esc(id) + '" data-i="' + at + '" data-ids="' + esc(L.map(function (x) { return x.id; }).join(' ')) + '">' +
+      '<div class="stkh"><b>' + esc(title) + '</b><span class="sub" style="font-size:12px">' + n + ' cards' + (nr ? ' \u00b7 ' + nr + (nr === 1 ? ' reaction' : ' reactions') : '') + (nc ? ' \u00b7 ' + nc + (nc === 1 ? ' comment' : ' comments') : '') + '</span></div>' +
+      '<div class="stkdeck" role="group" aria-roledescription="stack of cards" aria-label="' + n + ' cards. Swipe to move through them."><div class="stkunder" aria-hidden="true">Hide</div>' +
+      slides.map(function (c, k) { return '<div class="sc" data-d="' + stackD(k, at) + '"' + (k === at ? '' : ' aria-hidden="true" inert') + '><div class="scin">' + c + '</div></div>'; }).join('') + '</div>' +
+      '<div class="stkfoot"><button data-a="stkPrev" aria-label="Previous card"' + (at === 0 ? ' disabled' : '') + '>\u2039</button><span class="stkd" aria-hidden="true">' + dots + '</span>' +
+      '<span class="sub stkcount" style="font-size:12px" aria-live="polite">' + (at + 1) + ' of ' + n + '</span><button data-a="stkNext" aria-label="Next card"' + (at === n - 1 ? ' disabled' : '') + '>\u203a</button></div></section>';
   }
-  function stackAt(r) { var s = r.querySelector('.stks'); var w = s ? s.offsetWidth + 10 : r.clientWidth; return Math.max(0, Math.min(+r.getAttribute('data-n') - 1, Math.round(r.scrollLeft / w))); }
-  function stackDots(r, at) {
-    var d = r.parentNode.querySelector('.stkd'); if (!d) return;
-    Array.prototype.forEach.call(d.querySelectorAll('i'), function (el, i) { el.className = i === at ? 'on' : ''; });
-    var c = d.querySelector('span'); if (c) c.textContent = (at + 1) + ' of ' + r.getAttribute('data-n');
-  }
-  // Keep each stack on the card you were looking at when the feed redraws.
-  function restoreStacks() {
-    Array.prototype.forEach.call(view.querySelectorAll('[data-stkr]'), function (r) {
-      var at = (ui.stk && ui.stk[r.getAttribute('data-stkr')]) || 0, s = r.querySelector('.stks');
-      if (at && s) r.scrollLeft = at * (s.offsetWidth + 10);
+  function stackD(k, i) { return k < i ? -1 : Math.min(k - i, 3); }
+  // Show card i: clearing the inline drag styles lets the CSS ease every card to its new place.
+  function stackShow(st, i) {
+    var cards = Array.prototype.slice.call(st.querySelectorAll('.sc')), n = cards.length; i = Math.max(0, Math.min(n - 1, i));
+    cards.forEach(function (c, k) {
+      c.setAttribute('data-d', stackD(k, i)); c.style.transition = ''; c.style.transform = ''; c.style.opacity = '';
+      Array.prototype.forEach.call(c.querySelectorAll('.scin > *'), function (x) { x.style.opacity = ''; });
+      if (k === i) { c.removeAttribute('aria-hidden'); c.inert = false; } else { c.setAttribute('aria-hidden', 'true'); c.inert = true; }
     });
+    st.setAttribute('data-i', i); ui.stk = ui.stk || {}; ui.stk[st.getAttribute('data-stk')] = i;
+    st.querySelector('.stkcount').textContent = (i + 1) + ' of ' + n;
+    st.querySelector('[data-a="stkPrev"]').disabled = i === 0; st.querySelector('[data-a="stkNext"]').disabled = i === n - 1;
+    Array.prototype.forEach.call(st.querySelectorAll('.stkd i'), function (d, k) { d.className = k === i ? 'on' : ''; });
+    stackFit(st); stackWatch();
   }
-  document.addEventListener('scroll', function (e) {
-    var r = e.target; if (!r || !r.getAttribute || !r.getAttribute('data-stkr')) return;
-    var at = stackAt(r); ui.stk = ui.stk || {}; ui.stk[r.getAttribute('data-stkr')] = at; stackDots(r, at);
-  }, true);
+  // The deck is as tall as the card in front, so a short card is not stretched to the longest one.
+  function stackFit(st) {
+    var deck = st.querySelector('.stkdeck'), f = st.querySelector('.sc[data-d="0"] .scin'); if (!deck || !f) return;
+    var h = f.offsetHeight; if (h > 0) deck.style.setProperty('--dh', h + 'px');
+  }
+  function stackFitAll() { Array.prototype.forEach.call(document.querySelectorAll('.stk'), stackFit); }
+  var stkRO = null;
+  function stackWatch() {   // refit when photos load, comments open or the screen changes size
+    if (typeof ResizeObserver === 'undefined') return; if (stkRO) stkRO.disconnect();
+    stkRO = new ResizeObserver(stackFitAll);
+    Array.prototype.forEach.call(document.querySelectorAll('.stk .sc[data-d="0"] .scin'), function (x) { stkRO.observe(x); });
+  }
+  function restoreStacks() { stackFitAll(); stackWatch(); }
+  // Swipe through a stack: the front card follows the finger and tilts away, the next one rises and fades in.
+  // On the last card, swiping left hides the whole stack from your feed (like Hide on any post).
+  (function () {
+    var d = null;
+    document.addEventListener('pointerdown', function (e) {
+      d = null; if (e.pointerType === 'mouse' && e.button !== 0) return;
+      var deck = e.target.closest && e.target.closest('.stkdeck'); if (!deck) return;
+      var st = deck.closest('.stk'), i = +st.getAttribute('data-i'), cs = st.querySelectorAll('.sc');
+      d = { st: st, i: i, n: cs.length, front: cs[i], next: cs[i + 1] || null, prev: cs[i - 1] || null, x0: e.clientX, y0: e.clientY, dx: 0, on: false, id: e.pointerId, t: performance.now(), v: 0 };
+    });
+    document.addEventListener('pointermove', function (e) {
+      if (!d || e.pointerId !== d.id) return;
+      var dx = e.clientX - d.x0, dy = e.clientY - d.y0;
+      if (!d.on) {
+        if (Math.abs(dx) < 8 || Math.abs(dx) < Math.abs(dy) * 1.2) { if (Math.abs(dy) > 12) d = null; return; }
+        d.on = true; d.st.classList.add('stkdrag'); [d.front, d.next, d.prev].forEach(function (c) { if (c) c.style.transition = 'none'; });
+        try { d.front.setPointerCapture(e.pointerId); } catch (x) {}
+      }
+      var now = performance.now(); d.v = (dx - d.dx) / Math.max(1, now - d.t); d.t = now; d.dx = dx;
+      d.del = dx < 0 && d.i === d.n - 1; d.st.classList.toggle('stkend', d.del);
+      var edge = dx > 0 && d.i === 0, x = d.del ? Math.max(dx, -140) : edge ? dx * 0.22 : dx, pr = Math.min(Math.abs(x) / 150, 1);
+      d.front.style.transform = d.del ? 'translateX(' + x + 'px)' : 'translateX(' + x + 'px) rotate(' + (x / 24) + 'deg)';
+      if (d.next && dx < 0 && !edge) { d.next.style.transform = 'translateY(' + (8 * (1 - pr)) + 'px) scale(' + (0.955 + 0.045 * pr) + ')'; Array.prototype.forEach.call(d.next.querySelectorAll('.scin > *'), function (y) { y.style.opacity = pr; }); }
+      if (d.prev && dx > 0 && !edge) { d.prev.style.transform = 'translateX(calc(-118% + ' + (118 * pr) + '%)) rotate(' + (-9 * (1 - pr)) + 'deg)'; d.prev.style.opacity = pr; }
+    });
+    function end(e) {
+      if (!d || e.pointerId !== d.id) return; var o = d; d = null; if (!o.on) return;
+      o.st.classList.remove('stkdrag'); if (o.prev) o.prev.style.opacity = '';
+      if (o.del) setTimeout(function () { o.st.classList.remove('stkend'); }, 200);
+      var to = o.dx < 0 ? o.i + 1 : o.i - 1, go = e.type !== 'pointercancel' && (Math.abs(o.dx) > 70 || (Math.abs(o.dx) > 25 && Math.abs(o.v) > 0.45)) && to >= 0 && to < o.n;
+      stackShow(o.st, go ? to : o.i);
+      var stop = function (ev) { ev.stopPropagation(); ev.preventDefault(); };   // a swipe is not a tap on the card
+      document.addEventListener('click', stop, { capture: true, once: true }); setTimeout(function () { document.removeEventListener('click', stop, { capture: true }); }, 350);
+      if (o.del && e.type !== 'pointercancel' && o.dx < -80) ACT.hideStack(o.st.getAttribute('data-ids'));
+    }
+    document.addEventListener('pointerup', end); document.addEventListener('pointercancel', end);
+  })();
 
   function cards(items, swipe) {
     if (swipe) items = stackItems(items);
@@ -2033,9 +2100,14 @@ h2.h{font-size:18px}
     },
     saveKey: function () { var v = val('keyInput'); if (!v) return; var m = v.match(/[?&]k=([^&\s]+)/), next = m ? m[1] : v; if (next !== KEY) { S = null; closeAll(); ui.profiles = {}; photoState = null; photoKey = ''; photoPending = null; lsSet(PHOTO_CACHE,''); lsSet('bcd_state',''); } KEY = next; lsSet('bcd_key', KEY); start(); },
     tab: function (id) { if (id === 'bets') { id = 'tracker'; ui.trSeg = 'ledger'; } ui.tab = id; ui.lastPaid = null; closeAll(); render(); view.scrollTop = 0; },
-    stkGo: function (id, el) {
-      var r = view.querySelector('[data-stkr="' + (window.CSS && CSS.escape ? CSS.escape(id) : id) + '"]'), s = r && r.querySelector('.stks');
-      if (r && s) r.scrollTo({ left: (+el.getAttribute('data-i')) * (s.offsetWidth + 10), behavior: 'smooth' });
+    stkGo: function (id, el) { var st = el.closest('.stk'); if (st) stackShow(st, +el.getAttribute('data-i')); },
+    stkNext: function (id, el) { var st = el.closest('.stk'); stackShow(st, +st.getAttribute('data-i') + 1); },
+    stkPrev: function (id, el) { var st = el.closest('.stk'); stackShow(st, +st.getAttribute('data-i') - 1); },
+    hideStack: function (ids) {
+      var L = String(ids || '').split(' ').filter(Boolean); if (!L.length) return;
+      S.me.hidden = (S.me.hidden || []).concat(L); render();
+      L.forEach(function (id) { queue('hidePost', { id: id }); });
+      toast('Hidden from your feed.');
     },
     trSeg: function (id) { ui.trSeg = id === 'ledger' ? 'ledger' : 'compliance'; ui.lastPaid = null; render(); view.scrollTop = 0; },
     filter: function (id) { ui.filter = id; render(); },
