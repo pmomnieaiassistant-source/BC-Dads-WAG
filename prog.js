@@ -1174,6 +1174,7 @@
     const s = sessionId ? sesById(sessionId) : null;
     const p = snap || (s ? JSON.parse(JSON.stringify(parsed(s))) : { phases: [], notes: [] });
     ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, log: {}, notes: '' };
+    if(window.WAGGuide&&allCards(p).length){ACT.guide={block:0,mode:'work',pausedMs:0,endAt:null};guideBeginBlock(0,Date.now(),true);}
     saveAct(); openActive();
   }
   const logOf = k => (ACT.log[k] = ACT.log[k] || {});
@@ -1181,8 +1182,122 @@
   function openActive() {
     if (!ACT) return;
     if (OV.some(o => o.act)) return;
+    if(ACT.guide&&window.WAGGuide){openGuided();return;}
     openOv({ full: true, live: true, act: true, render: vActive, onClose: () => { const w = W(); if (w) w.render(); } });
   }
+
+  // Continuous workout runner: persisted cursor, deadline, completed cells and actual results.
+  const guideCards=()=>ACT?allCards(ACT.snap):[];
+  const guideBlock=()=>ACT&&ACT.guide?guideCards()[ACT.guide.block]:null;
+  const guideEntry=()=>{const b=guideBlock();return b?logOf(b.key):null;};
+  const guideStats=lg=>lg.guided||(lg.guided={cells:0,cols:1,done:[],missed:[],bonus:0,seconds:0,confirmed:0,unconfirmed:0,skipped:0,movements:[]});
+  function guideElapsed(now=Date.now()){
+    if(!ACT)return 0;const g=ACT.guide;
+    if(!g)return Math.max(0,now-ACT.startAt);
+    const activePause=g.run&&g.run.pausedAt!=null?Math.max(0,(g.endAt||now)-g.run.pausedAt):0;
+    return Math.max(0,(g.endAt||now)-ACT.startAt-(g.pausedMs||0)-activePause);
+  }
+  function guidePlan(c,bonus=false,roundOffset=0){
+    return WAGGuide.compile(c,{bonus,roundOffset,restDefault:+setting('rest',90),unilateral:st=>{const x=exLookup(st.name);return !!(x&&x.unilateral);}});
+  }
+  function guideBeginBlock(i,at,prep=false){
+    const g=ACT.guide,cards=guideCards();
+    while(i<cards.length&&(ACT.log[cards[i].key]||{}).status)i++;
+    g.block=i;
+    if(i>=cards.length){g.mode='done';g.endAt=at;g.run=null;saveAct();return;}
+    const b=cards[i],lg=logOf(b.key),p=guidePlan(b.c),z=guideStats(lg);
+    if(b.c.format==='straight'&&b.c.steps.length)initSets(b.c,lg);
+    z.cells=p.cells;z.cols=p.cols;
+    if(prep)p.segments.unshift({kind:'prep',name:'Get ready',dur:5,steps:[],cell:-1,round:0});
+    g.mode='work';g.offset=0;g.run=WAGGuide.begin(p,at);g.endAt=null;saveAct();
+  }
+  function guideRecord(e){
+    const b=guideBlock(),lg=guideEntry(),g=ACT.guide;if(!b||!lg||!e)return;
+    const s=e.segment,z=guideStats(lg),cell=g.offset+s.cell;
+    if(s.kind==='prep'||s.kind==='rest'||e.alreadyConfirmed)return;
+    const set=s.set!=null&&lg.sets&&lg.sets[s.set],reps=set&&!set.time?String(set.reps||''):String(s.reps||'');
+    const repTarget=!!(s.reps||s.grouped&&s.earlyRest),confirmed=e.reason==='complete'||e.reason==='confirmed-timer';
+    const skipped=e.reason==='skip',missed=skipped||repTarget&&!confirmed;
+    if(missed){if(!z.missed.includes(cell))z.missed.push(cell);if(skipped)z.skipped++;else z.unconfirmed++;}
+    else if(repTarget)z.confirmed++;
+    const secs=Math.max(0,Math.round(e.elapsed/1000));z.seconds+=secs;
+    const movements=s.steps&&s.steps.length?s.steps:[{name:s.name}];
+    // Keep aggregated actual totals, not a long event stream in a single Sheets cell.
+    movements.forEach(st=>{
+      const name=String(st.name||s.name||'Movement').slice(0,80),side=s.side||'';
+      let m=z.movements.find(x=>x.name===name&&x.side===side);
+      if(!m&&z.movements.length<48){m={name,side,sets:0,reps:0,seconds:0,unconfirmed:0};z.movements.push(m);}
+      if(!m)return;if(missed){m.unconfirmed++;return;}m.sets++;
+      const planned=s.grouped?st.reps:reps;if(confirmed&&/^\d+$/.test(String(planned||'')))m.reps+=+planned;
+      if(movements.length===1)m.seconds+=secs;
+    });
+    if(set){
+      if(missed)set.guideMissed=true;
+      if(!e.early){const next=g.run.plan.segments[g.run.step];if(!next||next.kind!=='work'||next.set!==s.set)set.done=!set.guideMissed;}
+    }
+  }
+  function guideSyncGrid(){
+    const lg=guideEntry(),g=ACT.guide;if(!lg||!g.run)return;const z=guideStats(lg);
+    g.run.completed.forEach(c=>{const i=g.offset+c;if(c>=0&&!z.done.includes(i))z.done.push(i);});
+  }
+  function guideResult(lg,c,g){
+    const z=guideStats(lg),r=Object.assign({},lg.result||{}),completed=z.done.filter(n=>!z.missed.includes(n));
+    if(['circuit','superset','complex'].includes(c.format)){
+      r.rounds=0;for(let i=0;i<z.cells;i+=z.cols)if(Array.from({length:Math.min(z.cols,z.cells-i)},(_,j)=>i+j).every(x=>completed.includes(x)))r.rounds++;
+    }
+    if(c.format==='emom'||c.format==='intervals')r.rounds=completed.length;
+    if(['amrap','rft'].includes(c.format))r.rounds=g.run.counter||0;
+    if(c.format==='deathby')r.minutes=completed.length;
+    if(!['emom','intervals','deathby'].includes(c.format)&&z.seconds)r.time=z.seconds;
+    r.note=[z.bonus?z.bonus+' bonus '+(c.format==='emom'?'cycle':'round')+(z.bonus===1?'':'s'):'',z.unconfirmed?z.unconfirmed+' unconfirmed rep target(s)':'',z.skipped?z.skipped+' skipped step(s)':''].filter(Boolean).join(' · ');
+    lg.result=r;
+  }
+  function guideFinishBlock(at,force=false){
+    const g=ACT.guide,b=guideBlock(),lg=guideEntry();if(!b||!lg)return;
+    const z=guideStats(lg);guideSyncGrid();guideResult(lg,b.c,g);
+    const partial=force||z.missed.length||z.done.length<z.cells||(b.c.format==='rft'&&g.run.counter<(b.c.rounds||1));
+    lg.status=partial?'partial':'done';guideBeginBlock(g.block+1,at);
+  }
+  function guideReachedEnd(at){
+    const g=ACT.guide,b=guideBlock(),lg=guideEntry();if(!b||!lg)return;
+    guideSyncGrid();guideResult(lg,b.c,g);
+    if(g.run.plan.repeatable&&guideStats(lg).bonus<20){g.mode='choice';saveAct();}
+    else guideFinishBlock(at);
+  }
+  function guideAdvance(reason='timer',now=Date.now()){
+    if(!ACT||!ACT.guide||ACT.guide.mode!=='work')return false;
+    const g=ACT.guide,run=g.run;if(!run||run.pausedAt!=null)return false;
+    const ev=WAGGuide.advance(run,now,reason);if(!ev)return false;
+    guideRecord(ev);guideSyncGrid();
+    if(!run.plan.segments[run.step])guideReachedEnd(reason==='timer'?run.at:now);
+    else if(!ev.early&&run.plan.segments[run.step].dur==null&&run.at<now)run.at=now;
+    saveAct();return true;
+  }
+  function guideTick(now=Date.now()){
+    if(!ACT||!ACT.guide||ACT.guide.mode!=='work')return false;
+    let changed=false;
+    for(let i=0;i<720&&ACT.guide.mode==='work';i++){
+      const run=ACT.guide.run;if(!run||run.pausedAt!=null||!WAGGuide.position(run,now).expired)break;
+      if(!guideAdvance('timer',now))break;changed=true;
+    }
+    return changed;
+  }
+  function guidePause(now=Date.now()){
+    const g=ACT&&ACT.guide;if(!g||g.mode!=='work'||!g.run)return;
+    if(g.run.pausedAt!=null)g.pausedMs=(g.pausedMs||0)+Math.max(0,now-g.run.pausedAt);
+    WAGGuide.pause(g.run,now);saveAct();
+  }
+  function guideBonus(){
+    const g=ACT&&ACT.guide,b=guideBlock(),lg=guideEntry();if(!g||g.mode!=='choice'||!b||!lg)return;
+    const z=guideStats(lg);if(z.bonus>=20)return;
+    const p=guidePlan(b.c,true,Math.ceil(z.cells/z.cols));
+    if(['circuit','superset','complex','intervals'].includes(b.c.format)){
+      const c=b.c,last=g.run.plan.segments.slice().reverse().find(x=>x.kind==='work'),rest=c.restEqWork?last&&last.dur:c.rest;
+      if(c.restOpen||rest>0)p.segments.unshift({kind:'rest',name:'Rest',dur:c.restOpen?null:rest,steps:[],cell:-1,round:0});
+    }
+    g.offset=z.cells;z.cells+=p.cells;z.bonus++;g.run=WAGGuide.begin(p,Date.now());g.mode='work';saveAct();
+  }
+
   function vActive() {
     if (!ACT) return '<div class="empty">No workout running.</div>';
     const cards = allCards(ACT.snap), done = cards.filter(x => (ACT.log[x.key] || {}).status).length;
@@ -1240,27 +1355,31 @@
   A.actNotes = async () => { const r = await ask({ title: 'Workout notes', input: { area: true, value: ACT.notes || '' }, buttons: [{ label: 'Save', v: 'ok' }] }); if (r) { ACT.notes = r.text; saveAct(); } };
   A.actDiscard = async () => {
     const r = await ask({ title: 'Discard this workout?', body: 'Nothing will be saved.', buttons: [{ label: 'Keep going', v: 'no', cls: 'gray' }, { label: 'Discard', v: 'yes', cls: 'danger' }] });
-    if (r && r.v === 'yes') { ACT = null; LS.del('active'); stopRest(); closeOv(OV.find(o => o.act)); }
+    if (r && r.v === 'yes') { ACT = null; LS.del('active'); stopRest(); wake(false); closeOv(OV.find(o => o.act)); }
   };
   // Finish: save the log (details shown on the feed card), then post it like any logged workout so it counts toward the week.
   A.actFinish = async () => {
     const cards = allCards(ACT.snap), open = cards.filter(x => !(ACT.log[x.key] || {}).status);
-    const mins = Math.max(1, Math.min(600, Math.round((Date.now() - ACT.startAt) / 60000)));
+    const finishing=ACT,g=ACT.guide,resume=!!(g&&g.mode==='work'&&g.run.pausedAt==null);
+    if(resume)guidePause();
+    const mins = Math.max(1, Math.min(600, Math.round((g?guideElapsed():Date.now()-ACT.startAt) / 60000)));
     const r = await ask({
       title: 'Finish workout?',
       body: `${mins} min · ${cards.length - open.length} of ${cards.length} cards marked${open.length ? `. ${open.length} not marked will be saved as not done.` : '.'}<br>How hard was it?`,
       input: { area: true, ph: 'Notes (optional)', value: ACT.notes || '', focus: false },
       buttons: [{ label: 'Easy', v: 'Easy', cls: 'gray' }, { label: 'Moderate', v: 'Moderate', cls: 'gray' }, { label: 'Hard', v: 'Hard' }]
     });
-    if (!r) return;
+    if(!r){if(ACT===finishing&&resume)guidePause();guideDraw();return;}
+    if(ACT!==finishing)return;
+    if(g&&g.mode!=='done'&&guideEntry()){const lg=guideEntry();guideResult(lg,guideBlock().c,g);if(!lg.status&&lg.guided&&lg.guided.done.length)lg.status='partial';}
     ACT.notes = r.text;
     const summary = cards.map(({ c, key }) => { const lg = ACT.log[key] || {}; return { t: cardTitle(c), r: lg.status === 'skipped' ? 'Skipped' + (lg.note ? ' (' + lg.note + ')' : '') : (logLine({ sets: lg.sets, result: lg.result }) || (lg.status === 'done' ? cardSummary(c) : 'Not done')) }; });
     const row = {
       id: ACT.id, date: ACT.date, sessionId: ACT.sessionId || '', key: ACT.key || '', name: ACT.name, status: 'done',
       start: new Date(ACT.startAt).toISOString(), end: new Date().toISOString(), notes: ACT.notes, effort: r.v, minutes: mins, summary,
-      log: { cards: cards.map(({ c, key, phase }) => { const lg = ACT.log[key] || {}; return { key, phase, title: cardTitle(c), format: c.format, status: lg.status || '', note: lg.note || '', sets: lg.sets || null, result: lg.result || null }; }) }
+      log: { cards: cards.map(({ c, key, phase }) => { const lg = ACT.log[key] || {}; return { key, phase, title: cardTitle(c), format: c.format, status: lg.status || '', note: lg.note || '', sets: lg.sets || null, result: lg.result || null, guided: lg.guided || null }; }) }
     };
-    const a = ACT; ACT = null; LS.del('active'); stopRest();
+    const a = ACT; ACT = null; LS.del('active'); stopRest(); wake(false);
     if (a.sessionId) (HIST[a.sessionId] = HIST[a.sessionId] || []).unshift({ id: a.id, pid: ME, name: W().myName(), date: a.date, minutes: mins, effort: r.v, notes: a.notes, lines: summary });
     OV.slice().forEach(o => closeOv(o));
     toast('Saving your workout…');
@@ -1281,7 +1400,7 @@
     const plan = st.sets.length ? st.sets : [{ kind: 'work', reps: st.reps || '', load: st.load || null }];
     lg.sets = plan.map(s => {
       const ln = loadNum(s.load, st.name, prev); if (typeof ln === 'number') prev = ln;
-      return { kind: s.kind, reps: s.amount ? '' : String(s.reps || '').replace(/\+$/, ''), amrap: /\+$/.test(s.reps || ''), time: s.amount ? mmss(s.amount.sec) : '', load: ln === '' ? '' : ln, unit: loadUnit(s.load), plan: s.load && !/^(abs)$/.test(s.load.kind) ? s.load.raw : '', rest: s.rest, drops: s.drops, done: false, rpe: s.rpe, rir: s.rir, cluster: s.cluster };
+      return { kind: s.kind, reps: s.amount ? '' : String(s.reps || '').replace(/\+$/, ''), amrap: /\+$/.test(s.reps || ''), time: s.amount && s.amount.sec!=null ? mmss(s.amount.sec) : '', load: ln === '' ? '' : ln, unit: loadUnit(s.load), plan: s.load && !/^(abs)$/.test(s.load.kind) ? s.load.raw : '', rest: s.rest, drops: s.drops, done: false, rpe: s.rpe, rir: s.rir, cluster: s.cluster };
     });
     return lg.sets;
   }
