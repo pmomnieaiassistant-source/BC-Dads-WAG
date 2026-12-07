@@ -702,7 +702,7 @@ h2.h{font-size:18px}
   function workoutCard(it) {
     var merged = it.source !== 'whoop' && it.source !== 'sms' && !!it.detail;
     // One tag for each place the data came from: logged in the app (or texted), Strava, WHOOP.
-    var TG = { logged: '<span class="tag lime">' + (it.progId || it.prog ? 'IN-APP TRAINING' : 'LOGGED') + '</span>', text: '<span class="tag">TEXT</span>', strava: '<span class="tag strava">STRAVA</span>', peloton: '<span class="tag peloton">PELOTON</span>', whoop: '<span class="tag">WHOOP</span>' };
+    var TG = { logged: '<span class="tag lime">' + (it.progId || it.prog ? 'IN-APP WORKOUT' : 'LOGGED') + '</span>', text: '<span class="tag">TEXT</span>', strava: '<span class="tag strava">STRAVA</span>', peloton: '<span class="tag peloton">PELOTON</span>', whoop: '<span class="tag">WHOOP</span>' };
     var badge = it.tags ? it.tags.map(function (k) { return TG[k] || ''; }).join('') :
       (it.source === 'sms' ? '<span class="tag">TEXT</span>' : it.source !== 'whoop' && it.source !== 'strava' ? TG.logged : '') +
       (it.source === 'strava' || it.strava ? '<span class="tag strava">STRAVA</span>' : '') +
