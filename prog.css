@@ -175,3 +175,18 @@
 .pg .wcard { background: transparent; } .pg .wcard .act { background: var(--orange); border-radius: 16px; }
 
 .pg .pg-step-timer { white-space: nowrap; min-height: 44px; flex: none; }
+
+/* Shared exercise guides */
+.pg .ex-help{display:inline-flex;vertical-align:middle;align-items:center;justify-content:center;width:36px;height:36px;margin:-4px 0;border-radius:50%;color:inherit;opacity:.67;font-size:15px;font-weight:750;position:relative}
+.pg .ex-help:before{content:"";position:absolute;inset:7px;border:1.5px solid currentColor;border-radius:50%}
+.pg .ex-help:focus-visible{outline:2px solid var(--lime);opacity:1}
+.pg .ex-guide{background:#c6f432;color:#15200e;padding:16px;border-radius:14px}
+.pg .ex-guide h2{margin:2px 0 8px;line-height:1.15}
+.pg .ex-guide .tiny,.pg .ex-note{font-size:12px;color:#40532a}
+.pg .ex-guide .ibtn,.pg .ex-guide .chip{background:#e4f5b8;color:#243417}
+.pg .ex-label{margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.065em;font-weight:800;color:#40532a}
+.pg .ex-guide p,.pg .ex-guide ul{margin:5px 0;font-size:15px;line-height:1.45}
+.pg .ex-guide ul{padding-left:20px}
+.pg .ex-guide .ex-note{margin-top:10px}
+.pg .ex-image,.pg .ex-diagram{display:block;max-height:210px;width:100%;object-fit:contain;margin:12px 0;border-radius:10px;background:#e3efcd}
+.pg .ex-guide .btn.gray{background:#27341a;color:#eaf4d0}

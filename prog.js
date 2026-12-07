@@ -63,12 +63,14 @@
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, hist: HIST, threads: THREADS, ai: HAS_AI, me: ME }), 200); };
   let QUEUE = LS.get('queue', []);
   /** Rows [{t, row}] or [{t, del: id}]: applied here at once, then saved to the Sheet in the background, in order. */
-  function write(ops) {
+  function write(ops, skipExercise = false) {
     ops = [].concat(ops).filter(Boolean);
     ops.forEach(o => { if (o.row) o.row = Object.assign({}, o.row, { updated: Date.now() }); applyOp(o); });
     persist(); render();
     QUEUE.push(...ops); LS.set('queue', QUEUE);
-    return flush();
+    const result=flush();
+    if(!skipExercise){const rows=ops.filter(o=>o.t==='Sessions'&&o.row).map(o=>o.row);if(rows.length)result.then(r=>{if(r&&r.ok&&!r.refused.some(x=>x.t==='Sessions'))queueExerciseLinks(rows).catch(()=>{});});}
+    return result;
   }
   // Resolves { ok, refused: [{t, id, error}] }. A change the server refuses is dropped from the queue (and reported);
   // a network failure keeps the queue and tries again in 15 seconds.
@@ -120,6 +122,154 @@
   const nCards = p => { const n = allCards(p).length; return n + ' card' + (n === 1 ? '' : 's'); };
   const allCards = p => p.phases.flatMap((ph, pi) => ph.cards.map((c, ci) => ({ c, pi, ci, key: pi + '.' + ci, phase: ph.name })));
   // Any session in the group (yours or someone else's): there is one shared copy of each.
+
+  // Shared exercise catalog; image bytes only arrive when opening an individual guide.
+  let EX_INDEX=[], EX_LOADED=false, EX_LOADING=null, EX_CHAIN=Promise.resolve();
+  const EX_CARDS=new Map();
+  const exKey=x=>String(x||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+  function exLookup(name) {
+    const k=exKey(name);
+    return EX_INDEX.find(x=>x.id===name||exKey(x.name)===k||(x.aliases||[]).some(a=>exKey(a)===k));
+  }
+  function sessionExercises(p) {
+    const names=new Map();
+    function visit(st) {
+      if(st.parts&&st.parts.length){st.parts.forEach(visit);return;}
+      const n=String(st.name||'').trim();
+      if(n&&exKey(n)&&!/^(rest|recover|recovery|break|complex)$/i.test(n))names.set(exKey(n),n);
+    }
+    allCards(p).forEach(({c})=>(c.steps||[]).forEach(visit));
+    return [...names.values()];
+  }
+  function sessionMeta(x) {
+    const m={};
+    if(+x.difficulty>=1&&+x.difficulty<=5)m.difficulty=Math.round(+x.difficulty);
+    if(['strength','conditioning','mobility','hybrid'].includes(x.category))m.category=x.category;
+    if(['easy','moderate','hard'].includes(x.intensity))m.intensity=x.intensity;
+    if(Array.isArray(x.equipment))m.equipment=x.equipment.slice(0,8);
+    if(Array.isArray(x.muscles))m.muscles=x.muscles.slice(0,8);
+    return m;
+  }
+  function loadExerciseIndex(force=false) {
+    if(EX_LOADING)return EX_LOADING;
+    if(EX_LOADED&&!force)return Promise.resolve(true);
+    EX_LOADING=W().api('progExerciseIndex',{},true).then(j=>{
+      if(!j||!Array.isArray(j.index))return false;
+      EX_INDEX=j.index;EX_LOADED=true;return true;
+    }).finally(()=>{EX_LOADING=null;});
+    return EX_LOADING;
+  }
+  function queueExerciseLinks(rows) {
+    EX_CHAIN=EX_CHAIN.catch(()=>{}).then(async()=>{
+      if(!await loadExerciseIndex())return false;
+      const targets=rows.filter(r=>{const cur=byId('Sessions',r.id);return cur&&cur.text===r.text;});
+      const names=new Map();
+      targets.forEach(r=>sessionExercises(parsed(r)).forEach(n=>{if(!exLookup(n))names.set(exKey(n),n);}));
+      const missing=[...names.values()];let ok=true;
+      for(let i=0;i<missing.length;i+=40){
+        const j=await W().api('progExerciseResolve',{names:missing.slice(i,i+40)},true);
+        if(!j||!Array.isArray(j.index)){ok=false;continue;}EX_INDEX=j.index;
+      }
+      const ops=[];
+      targets.forEach(r=>{
+        const cur=byId('Sessions',r.id);if(!cur||cur.text!==r.text)return;
+        const refs=Object.create(null);
+        sessionExercises(parsed(cur)).forEach(n=>{const x=exLookup(n);if(x)refs[exKey(n)]=x.id;});
+        if(JSON.stringify(cur.exerciseRefs||{})!==JSON.stringify(refs))ops.push({t:'Sessions',row:Object.assign({},cur,{exerciseRefs:refs})});
+      });
+      if(ops.length){const result=await write(ops,true);ok=ok&&!!(result&&result.ok&&!result.refused.length);}
+      return ok;
+    });
+    return EX_CHAIN;
+  }
+  function guideBtn(name) {
+    if(!name||/^(rest|recover|recovery|break|complex)$/i.test(name))return '';
+    const hit=exLookup(name);
+    return '<button class="ex-help" data-pa="exGuide" data-pv="'+esc(hit?hit.id:name)+'" aria-label="How to do '+esc(name)+'" title="Exercise guide">?</button>';
+  }
+  function stepGuide(st){return st.parts&&st.parts.length?st.parts.map(p=>guideBtn(p.name)).join(''):guideBtn(st.name);}
+  function cardGuides(c){return (c.steps||[]).map(stepGuide).join('');}
+  // Original, simple reference drawings (side-view, not a substitute for coaching).
+  const EX_DRAW={
+    goblet:['53,40 52,80 50,110 50,140 67,140|52,80 59,110 59,140 76,140|53,45 42,65 65,59','163,64 141,100 183,106 176,140 193,140|141,100 175,111 168,140 184,140|163,69 153,87 177,74'],
+    swing:['57,64 31,91 58,111 52,140 70,140|31,91 48,115 45,140 61,140|57,64 49,89 25,111','159,40 159,83 157,111 157,140 175,140|159,83 165,112 165,140 182,140|159,45 179,49 201,52'],
+    pushup:['69,82 34,103 17,117 4,140 14,140|69,82 69,111 69,140 85,140','183,112 145,119 125,128 114,140 124,140|183,112 165,125 180,140 197,140'],
+    plank:['99,86 52,99 24,114 7,140 20,140|99,86 99,140 122,140'],
+    lunge:['53,40 53,81 52,110 52,140 68,140|53,81 58,110 58,140 76,140|53,45 43,72 43,92','159,61 159,101 190,104 190,140 207,140|159,101 127,134 111,140 101,140|159,66 147,88 147,104']
+  };
+  const EX_HEAD={goblet:[[53,28],[163,52]],swing:[[63,55],[159,28]],pushup:[[80,72],[195,106]],plank:[[111,76]],lunge:[[53,28],[159,49]]};
+  const EX_BELL={goblet:[[67,58],[180,74]],swing:[[24,117],[206,60]]};
+  const EX_LABEL={goblet:['Stand','Squat'],swing:['Hinge','Stand tall'],pushup:['High plank','Lower'],plank:['Hold'],lunge:['Stand','Step back']};
+  function exerciseDiagram(kind){
+    if(!Object.prototype.hasOwnProperty.call(EX_DRAW,kind))return '';
+    const ps=EX_DRAW[kind], width=ps.length===1?136:220;
+    return '<svg class="ex-diagram" viewBox="0 0 '+width+' 164" role="img" aria-label="Simplified movement diagram"><rect width="100%" height="100%" rx="10" fill="#e3efcd"/><path d="M4 141H'+(width-4)+'" stroke="#82936c" stroke-width="1.5"/>'+ps.map((p,i)=>{
+      const h=EX_HEAD[kind][i],k=EX_BELL[kind]&&EX_BELL[kind][i];
+      return p.split('|').map(l=>'<polyline points="'+l+'" fill="none" stroke="#283320" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>').join('')+'<circle cx="'+h[0]+'" cy="'+h[1]+'" r="10" fill="#283320"/>'+(k?'<circle cx="'+k[0]+'" cy="'+k[1]+'" r="7" fill="#6a8627"/><path d="M'+(k[0]-4)+' '+(k[1]-5)+'v-7h8v7" stroke="#6a8627" stroke-width="3" fill="none"/>':'')+'<text x="'+(ps.length===1?68:i*110+55)+'" y="156" text-anchor="middle" font-size="9" fill="#283320" font-weight="600">'+EX_LABEL[kind][i]+'</text>';
+    }).join('')+'</svg>';
+  }
+  function exerciseGuideHtml(st){
+    if(st.error)return '<h2>'+esc(st.name)+'</h2><p class="muted">'+esc(st.error)+'</p><button class="btn block" data-pa="exRetry">Try again</button>';
+    if(!st.card)return '<h2>'+esc(st.name)+'</h2><p class="muted">Loading exercise guide…</p>';
+    const x=st.card, image=typeof st.image==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(st.image)?st.image:'';
+    return '<div class="ex-guide"><div class="row"><div class="grow"><div class="tiny">Exercise guide</div><h2>'+esc(x.name)+'</h2></div><button class="ibtn" data-pa="closeOv" aria-label="Close guide">'+ic('close',20)+'</button></div>'+
+      (image?'<img class="ex-image" alt="Exercise reference picture" src="'+esc(image)+'">':exerciseDiagram(x.illustration))+
+      '<div class="chips wrap">'+[x.equipment,x.category,x.difficulty?'Difficulty '+x.difficulty+'/5':'',x.unilateral?'Each side':''].filter(Boolean).map(t=>'<span class="chip">'+esc(t)+'</span>').join('')+'</div>'+
+      (x.status==='draft'?'<div class="ex-note">AI-generated draft · not yet reviewed</div>':'')+
+      (x.description?'<div class="ex-label">How to perform</div><p>'+esc(x.description)+'</p>':'<p>No verified description yet.</p>')+
+      ((x.cues||[]).length?'<div class="ex-label">Technique cues</div><ul>'+x.cues.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
+      ((x.muscles||[]).length?'<div class="ex-label">Muscles</div><p>'+esc(x.muscles.join(' · '))+'</p>':'')+
+      (!image&&!x.illustration?'<p class="ex-note">Illustration not yet added.</p>':'')+
+      (FL().admin?'<div class="btns"><button class="btn gray sm" data-pa="exUpload">'+(image?'Replace image':'Add image')+'</button><button class="btn gray sm" data-pa="exReview">Edit / review</button></div>':'')+'</div>';
+  }
+  function rememberGuide(o,j){
+    Object.assign(o.ex,{card:j.card,image:j.image||'',error:''});
+    const entry={card:j.card,image:j.image||''};
+    EX_CARDS.set(j.card.id,entry);EX_CARDS.set(o.ex.name,entry);
+    if(OV.includes(o))o.redraw();
+  }
+  async function fetchGuide(o,force=false){
+    const st=o.ex,hit=exLookup(st.name),key=hit?hit.id:st.name;
+    if(!force&&EX_CARDS.has(key)){Object.assign(st,EX_CARDS.get(key),{error:''});if(OV.includes(o))o.redraw();return;}
+    st.error='';st.card=null;if(OV.includes(o))o.redraw();
+    const j=await W().api('progExerciseCard',{name:key},true);
+    if(!OV.includes(o))return;
+    if(!j||!j.card){st.error='Guide unavailable. Check your connection or exercise backend.';o.redraw();return;}
+    rememberGuide(o,j);
+  }
+  function openExerciseGuide(name){
+    const st={name,card:null,image:'',error:''},o=openOv({render:()=>exerciseGuideHtml(st)});
+    o.ex=st;fetchGuide(o);
+  }
+  function pickGuideImage(){
+    return new Promise((resolve,reject)=>{
+      const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;
+      inp.oncancel=()=>{inp.remove();resolve(null);};
+      inp.onchange=()=>{
+        const f=inp.files&&inp.files[0];inp.remove();if(!f)return resolve(null);
+        const url=URL.createObjectURL(f),img=new Image();
+        img.onload=()=>{try{
+          const c=document.createElement('canvas'),k=Math.min(1,420/Math.max(img.naturalWidth,img.naturalHeight));
+          c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));
+          const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+          let q=.8,d=c.toDataURL('image/jpeg',q);while(d.length>40000&&q>.2){q-=.1;d=c.toDataURL('image/jpeg',q);}
+          if(d.length>40000)throw Error('Choose a smaller image.');resolve(d);
+        }catch(e){reject(e);}finally{URL.revokeObjectURL(url);}};
+        img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Could not open this image.'));};img.src=url;
+      };
+      document.body.appendChild(inp);inp.click();
+    });
+  }
+  function exerciseLibrary(){
+    const st={q:'',loading:true,error:false};
+    const o=openOv({full:true,render:()=>{
+      const q=exKey(st.q),rows=EX_INDEX.filter(x=>!q||exKey([x.name,x.equipment,x.category].concat(x.aliases||[],x.muscles||[]).join(' ')).includes(q));
+      return '<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Back">'+ic('back')+'</button><div class="t">Exercise library</div><span style="width:40px"></span></div><div class="fbody"><input id="pgExQ" placeholder="Search movements, equipment, muscles" value="'+esc(st.q)+'"><div class="hint">One shared card per exercise. Images load only when you open a guide.</div><button class="btn gray block sm" data-pa="exBackfill">Link my existing workouts</button>'+
+      (st.loading?'<p class="muted">Loading…</p>':st.error?'<p class="muted">Exercise library unavailable. Close and try again.</p>':rows.map(x=>'<button class="menu-item" data-pa="exGuide" data-pv="'+esc(x.id)+'"><span class="grow"><b>'+esc(x.name)+'</b><div class="small muted">'+esc([x.equipment,x.category,x.difficulty?'Difficulty '+x.difficulty+'/5':'',x.status==='draft'?'Draft':'',x.status==='pending'?'Needs guide':''].filter(Boolean).join(' · '))+'</div></span>'+ic('chev',18)+'</button>').join('')||'<div class="empty">No matching exercises.</div>')+'</div>';
+    },after:o=>{const i=o.box.querySelector('#pgExQ');if(i)i.oninput=()=>{st.q=i.value;const pos=i.selectionStart;o.redraw();const n=o.box.querySelector('#pgExQ');n.focus();n.setSelectionRange(pos,pos);};}});
+    o.exLib=st;loadExerciseIndex(true).then(ok=>{st.loading=false;st.error=!ok;if(OV.includes(o))o.redraw();});
+  }
+
   const sesById = id => byId('Sessions', id) || SHARED.find(s => s.id === id);
   const isMine = id => !!byId('Sessions', id);
   /** "Last done by Momnie on 11/28/26" (anyone in the group), or "Not done yet". */
@@ -153,7 +303,7 @@
   /** "Basic kettlebell routine | ~30 min" */
   // Minutes: the AI's estimate saved with the session, else worked out from the sets and timers.
   const minsOf = (s, p) => +s.minutes > 0 ? +s.minutes : estMin(p || parsed(s));
-  const sesMeta = (s, p) => { p = p || parsed(s); return `${esc(summaryOf(s, p))} | ~${minsOf(s, p)} min`; };
+  const sesMeta = (s, p) => { p = p || parsed(s); return [esc(summaryOf(s,p)), '~'+minsOf(s,p)+' min',s.difficulty?'Difficulty '+esc(s.difficulty)+'/5':'',s.intensity?esc(cap1(s.intensity)):''].filter(Boolean).join(' · '); };
   /** Card details from the AI (name, summary, minutes, tags) for session text already in the format. Null without the AI. */
   async function describe(text) {
     if (!HAS_AI) return null;
@@ -368,7 +518,7 @@
   // ---------- the library (everyone's sessions, one copy each) ----------
   const sesRow = (s, a, v) => `<button class="menu-item" data-pa="${a}" data-pv="${esc(v)}"><span class="grow">${esc(s.name)}<div class="small muted">${sesMeta(s)}</div><div class="lastby">${lastBy(s)}</div></span>${ic('chev', 18)}</button>`;
   function library(q) {
-    const match = s => !q || norm(s.name + (s.tags || []).join('') + (s.ownerName || '')).includes(norm(q));
+    const match = s => !q || exKey([s.name,s.ownerName,s.category,s.intensity].concat(s.tags||[],s.equipment||[],s.muscles||[],sessionExercises(parsed(s))).join(' ')).includes(exKey(q));
     return S.Sessions.concat(SHARED).filter(match).map(s => ({ s, v: s.id })).sort((a, b) => a.s.name.localeCompare(b.s.name));
   }
   /** Pick from the one library (yours and everyone's). Resolves a session id, 'rest', or null. */
@@ -420,15 +570,24 @@
     curTab() === 'planner' ? { label: 'Clear this week', a: 'clearWeek', danger: true } : null,
     { label: 'Your maxes (for % loads)', a: 'maxes' },
     { label: 'Weights in ' + (UNIT() === 'lb' ? 'kg instead of lb' : 'lb instead of kg'), a: 'unitFlip' },
+    { label: 'Exercise library', a: 'exLibrary' },
     { label: 'Refresh', a: 'reload' }
   ]);
   A.reload = () => load();
+  A.exLibrary = () => exerciseLibrary();
+  A.exGuide = name => openExerciseGuide(name);
+  A.exRetry = (_,el) => {const o=ovOf(el);if(o&&o.ex)fetchGuide(o,true);};
+  A.exBackfill = async (_,el) => {const o=ovOf(el);if(o.busy)return;o.busy=true;toast('Linking exercise guides…');try{const ok=await queueExerciseLinks(S.Sessions.slice());toast(ok?'Exercise links updated':'Some guides could not be linked. Try again.');}finally{o.busy=false;if(OV.includes(o))o.redraw();}};
+  A.exUpload = async (_,el) => {const o=ovOf(el);if(!o.ex||!o.ex.card||!FL().admin||o.busy)return;o.busy=true;try{const data=await pickGuideImage();if(!data||!OV.includes(o))return;const j=await W().api('progExerciseImage',{id:o.ex.card.id,data});if(j&&j.card){EX_CARDS.clear();rememberGuide(o,j);toast('Shared image saved');}}catch(e){toast(e.message);}finally{o.busy=false;}};
+  A.exReview = async (_,el) => {const o=ovOf(el);if(!o.ex||!o.ex.card||!FL().admin||o.busy)return;const x=o.ex.card;const r=await ask({title:'Review exercise instructions',body:'Edit the shared guide. These instructions will be reused in every workout.',input:{area:true,value:x.description||''},buttons:[{label:'Cancel',v:'cancel',cls:'gray'},{label:'Next',v:'yes'}]});if(!r||r.v!=='yes'||!r.text.trim())return;const t=await ask({title:'Technique cues',body:'One cue per line.',input:{area:true,value:(x.cues||[]).join('\n')},buttons:[{label:'Cancel',v:'cancel',cls:'gray'},{label:'Save reviewed guide',v:'yes'}]});if(!t||t.v!=='yes')return;o.busy=true;try{const j=await W().api('progExerciseReview',{id:x.id,description:r.text,cues:t.text.split(/\n/).map(y=>y.trim()).filter(Boolean)});if(j&&j.card){EX_CARDS.clear();rememberGuide(o,j);toast('Shared guide updated');}}finally{o.busy=false;}};
+
   A.unitFlip = () => write({ t: 'Settings', row: { id: 'unit', value: UNIT() === 'lb' ? 'kg' : 'lb' } });
 
   // ----- sessions -----
   function vSessions() {
     const list = library(LIBQ.q);
     return `<div class="row" style="gap:8px;margin-top:4px"><input id="pgLibQ" class="grow" placeholder="Search sessions" value="${esc(LIBQ.q)}"><button class="btn sm" data-pa="sesImport" style="flex:none">${ic('plus', 18)}Add</button></div>
+      <button class="btn gray block sm" style="margin-top:8px" data-pa="exLibrary">Exercise library</button>
       ${list.map(({ s, v }) => {
         const p = parsed(s), n = allCards(p).length;
         const nc = (THREADS[s.id] || []).length;
@@ -441,8 +600,8 @@
 
   function sessionBody(p) {
     return (p.notes || []).map(n => `<div class="hint">${esc(n)}</div>`).join('') + p.phases.map(ph => `<div class="phase">${esc(ph.name)}</div>${ph.cards.map(c => `<div class="pcard">
-      <div class="fmt">${FMT[c.format] || c.format}</div><div class="ttl">${esc(cardTitle(c))}</div><div class="ln">${esc(cardSummary(c))}</div>
-      ${c.format !== 'straight' && c.steps.length > 1 ? c.steps.map(st => `<div class="ln">· ${esc(stepText(st))}${st.slot ? ` <span class="dim">(${esc(st.slot)})</span>` : ''}</div>`).join('') : ''}
+      <div class="fmt">${FMT[c.format] || c.format}</div><div class="ttl">${esc(cardTitle(c))} ${c.steps.length===1?cardGuides(c):''}</div><div class="ln">${esc(cardSummary(c))}</div>
+      ${c.format !== 'straight' && c.steps.length > 1 ? c.steps.map(st => `<div class="ln">· ${esc(stepText(st))} ${stepGuide(st)}${st.slot ? ` <span class="dim">(${esc(st.slot)})</span>` : ''}</div>`).join('') : ''}
       ${c.notes.map(n => `<div class="ln" style="color:var(--text)">${esc(n)}</div>`).join('')}</div>`).join('')}`).join('');
   }
   A.sesOpen = (id, el, e, ctx) => {
@@ -591,7 +750,7 @@
     if (textChanged && HAS_AI) describe('# ' + name + '\n' + st.text).then(ds => {
       const d = (ds || [])[0], cur = byId('Sessions', row.id);
       if (!d || !cur || cur.text !== row.text) return;
-      write({ t: 'Sessions', row: Object.assign({}, cur, { minutes: +d.minutes || 0, summary: ownSummary || !d.summary ? cur.summary : d.summary, tags: cur.tags && cur.tags.length ? cur.tags : d.tags || [] }) });
+      write({ t: 'Sessions', row: Object.assign({}, cur, { minutes: +d.minutes || 0, summary: ownSummary || !d.summary ? cur.summary : d.summary, tags: cur.tags && cur.tags.length ? cur.tags : d.tags || [] },sessionMeta(d)) });
     });
   };
 
@@ -747,7 +906,7 @@
       mk.add(k);
       const d = (o.st.details || [])[i] || {};
       ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || d.name || 'Imported session ' + (i + 1), summary: String(d.summary || '').slice(0, 80), minutes: +d.minutes || 0,
-        tags: (d.tags && d.tags.length ? d.tags : ps.tags) || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+        tags: (d.tags && d.tags.length ? d.tags : ps.tags) || [], text: textOnly, rating: 0, comments: [], created: Date.now(), ...sessionMeta(d) } });
     });
     if (!ops.length && !same) return toast('Nothing to save');
     if (ops.length) write(ops);
@@ -807,7 +966,7 @@
       const textOnly = body.split('\n').filter(l => !/^\s*tags?\s*:/i.test(l)).join('\n'), k = sessionKey(textOnly);
       if (mk.has(k)) { ids[x.ref] = mk.get(k); return; }   // already in the library: reuse it
       const id = uid() + i; ids[x.ref] = id; mk.set(k, id);
-      ops.push({ t: 'Sessions', row: { id, name: x.name, summary: x.summary, minutes: +x.minutes || 0, tags: x.tags && x.tags.length ? x.tags : ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+      ops.push({ t: 'Sessions', row: { id, name: x.name, summary: x.summary, minutes: +x.minutes || 0, tags: x.tags && x.tags.length ? x.tags : ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now(), ...sessionMeta(x) } });
     });
     const bids = {};
     P.blocks.forEach((b, i) => { const id = uid() + 'b' + i; bids[norm(b.name)] = id; ops.push({ t: 'Blocks', row: { id, name: b.name, days: b.days.map(d => d.map(r => ids[r]).filter(Boolean)) } }); });
@@ -1139,7 +1298,7 @@
         const lt = lastTime(st.name);
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t ell">${esc(st.name)}</div><span style="width:40px"></span></div>
         <div class="fbody">
-          <h1 style="margin:4px 0 4px;font-size:30px;letter-spacing:-.02em">${esc(st.name)}</h1>
+          <h1 style="margin:4px 0 4px;font-size:30px;letter-spacing:-.02em">${esc(st.name)} ${stepGuide(st)}</h1>
           <div class="muted">${esc(cardSummary(c))}</div>
           ${[st.tempo || c.tempo ? 'Tempo ' + (st.tempo || c.tempo) : '', st.technique ? st.technique : '', c.intraRest ? `Rest ${c.intraRest}s inside each cluster` : '', st.alts ? 'Options: ' + st.alts.join(' → ') : ''].filter(Boolean).map(t => `<div class="hint">${esc(t)}</div>`).join('')}
           ${(c.notes || []).concat(st.notes || []).map(n => `<div class="hint" style="color:var(--text)">${esc(n)}</div>`).join('')}
@@ -1181,7 +1340,7 @@
       full: true,
       render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t">${FMT[c.format]}</div><span style="width:40px"></span></div>
         <div class="fbody"><h1 style="margin:4px 0;font-size:28px;letter-spacing:-.02em">${esc(c.title)}</h1><div class="muted">${esc(cardSummary(c))}</div>
-        <div class="card">${c.steps.map((st, i) => `<div class="list-item" style="padding:10px 0"><div class="grow"><b>${esc(stepText(st))}</b>${st.alts ? `<div class="small muted">Options: ${esc(st.alts.join(' → '))}</div>` : ''}${st.parts ? `<div class="small muted">${esc(st.parts.map(p => stepText(p)).join(', '))}</div>` : ''}${(st.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</div>${stepTimerButton('roundStepTimer', i, st.amount?.sec)}</div>`).join('')}</div>
+        <div class="card">${c.steps.map((st, i) => `<div class="list-item" style="padding:10px 0"><div class="grow"><b>${esc(stepText(st))}</b> ${stepGuide(st)}${st.alts ? `<div class="small muted">Options: ${esc(st.alts.join(' → '))}</div>` : ''}${st.parts ? `<div class="small muted">${esc(st.parts.map(p => stepText(p)).join(', '))}</div>` : ''}${(st.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</div>${stepTimerButton('roundStepTimer', i, st.amount?.sec)}</div>`).join('')}</div>
         ${(c.notes || []).map(x => `<div class="hint" style="color:var(--text)">${esc(x)}</div>`).join('')}
         <div class="sec">Rounds</div>${lg.rounds.map((d, i) => `<div class="setrow ${d ? 'done' : ''}" style="grid-template-columns:1fr 48px"><b>Round ${i + 1} of ${n}</b><button class="setchk" data-pa="roundDone" data-pv="${i}">${ic('check', 22, 3)}</button></div>`).join('')}
         </div><div class="fbottom"><button class="btn block" data-pa="execDone">Done</button></div>`,
@@ -1366,7 +1525,7 @@
         const run = lg.run;
         if (!run) return `<div class="timer idle"><div class="tb"><button data-pa="closeOv">${ic('close')}</button><span class="lab">${FMT[c.format]}</span><span style="width:42px"></span></div>
           <div class="mid"><div class="ex">${esc(c.title)}</div><div class="det">${esc(cardSummary(c))}</div>
-          <div class="steps" style="margin-top:18px">${c.steps.map(s => esc(stepText(s)) + (s.slot ? ` <span class="dim">(${s.slot})</span>` : '')).join('<br>')}</div>
+          <div class="steps" style="margin-top:18px">${c.steps.map(s => esc(stepText(s)) + ' ' + stepGuide(s) + (s.slot ? ` <span class="dim">(${s.slot})</span>` : '')).join('<br>')}</div>
           ${(c.notes || []).map(n => `<div class="small muted" style="margin-top:10px">${esc(n)}</div>`).join('')}</div>
           <div class="small muted" style="text-align:center;margin-bottom:12px">The screen stays on while the timer runs. If the phone locks, the timer keeps the right time when you come back.</div>
           <div class="ctl"><button data-pa="tManual">Enter result</button><button class="main" data-pa="tStart">${ic('play', 20)} Start</button></div></div>`;
@@ -1380,8 +1539,8 @@
         const det = s.kind === 'work' && !showSteps && s.steps[0] ? [s.steps[0].complex ? s.steps[0].parts.map(x => stepText(x, false)).join(' · ') : (s.steps[0].amount ? s.steps[0].amount.raw : s.steps[0].reps ? s.steps[0].reps + (s.steps[0].side ? '/side' : '') + ' reps' : ''), s.steps[0].load ? loadText(s.steps[0].load, s.steps[0].name) : '', s.target].filter(Boolean).join(' · ') : s.target || '';
         const clock = s.dur != null ? mmss(Math.ceil(p.rem / 1000)) : mmss(p.el / 1000);
         return `<div class="timer ${s.kind}"><div class="tb"><button data-pa="closeOv" aria-label="Close">${ic('close')}</button><span class="lab">${esc(s.label)}</span><button data-pa="tPause" aria-label="Pause">${ic(run.paused ? 'play' : 'pause')}</button></div>
-          <div class="mid">${main ? `<div class="ex">${esc(main)}</div>` : ''}${det ? `<div class="det">${esc(det)}</div>` : ''}
-            ${showSteps && s.kind === 'work' ? `<div class="steps">${s.steps.map(x => esc(stepText(x))).join('<br>')}</div>${c.format === 'ladder' ? `<div class="det" style="margin-top:6px">Reps: ${c.scheme.join(' – ')}</div>` : ''}` : ''}
+          <div class="mid">${main ? `<div class="ex">${esc(main)} ${s.kind === 'work' && !showSteps && s.steps[0] ? stepGuide(s.steps[0]) : ''}</div>` : ''}${det ? `<div class="det">${esc(det)}</div>` : ''}
+            ${showSteps && s.kind === 'work' ? `<div class="steps">${s.steps.map(x => esc(stepText(x))+' '+stepGuide(x)).join('<br>')}</div>${c.format === 'ladder' ? `<div class="det" style="margin-top:6px">Reps: ${c.scheme.join(' – ')}</div>` : ''}` : ''}
             <div class="clock" id="pgTclock">${run.paused ? 'II' : clock}</div>
             ${s.cap ? `<div class="det">cap ${mmss(s.cap)}</div>` : ''}
             ${s.counter ? `<div class="counter"><button data-pa="tRound" data-pv="-1">−</button><div><b>${lg.rc || 0}</b><div class="small" style="opacity:.7">rounds</div></div><button data-pa="tRound" data-pv="1">+</button></div>` : ''}
