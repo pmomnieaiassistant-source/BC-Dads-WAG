@@ -1298,6 +1298,105 @@
     g.offset=z.cells;z.cells+=p.cells;z.bonus++;g.run=WAGGuide.begin(p,Date.now());g.mode='work';saveAct();
   }
 
+
+  function guideGrid(z,active){
+    const cols=Math.max(1,z.cols),rows=Math.ceil(z.cells/cols);
+    if(z.cells<=1)return '';
+    return '<div class="guide-gridwrap"><div class="guide-gridlabel"><span>'+z.done.length+' / '+z.cells+' '+(cols>1?'movements':'steps')+'</span><span>'+(z.bonus?'+'+z.bonus+' bonus':'')+'</span></div><div class="guide-gridscroll">'+
+      Array.from({length:rows},(_,r)=>'<div class="guide-gridrow"><span class="guide-round">'+(cols===1?'':String(r+1))+'</span><div class="guide-grid" style="grid-template-columns:repeat('+cols+',minmax(18px,1fr))">'+
+      Array.from({length:Math.min(cols,z.cells-r*cols)},(_,c)=>{const n=r*cols+c,miss=z.missed.includes(n),done=z.done.includes(n);return '<span class="guide-cell '+(miss?'missed':done?'complete':n===active?'current':'')+'" '+(n===active?'aria-current="step"':'')+' aria-label="Step '+(n+1)+(miss?', not confirmed':done?', complete':'')+'">'+(miss?'–':done?'✓':String(cols===1?n+1:c+1))+'</span>';}).join('')+'</div></div>').join('')+'</div></div>';
+  }
+  function guideNext(g){
+    const run=g.run,n=run.plan.segments[run.step+1];
+    if(n)return n.kind==='rest'?'Rest':n.name+(n.side?' · '+n.side:'');
+    if(run.plan.repeatable)return 'Bonus round or continue';
+    const x=guideCards()[g.block+1];return x?cardTitle(x.c):'Workout summary';
+  }
+  function guidedView(){
+    if(!ACT||!ACT.guide)return '<div class="empty">No workout running.</div>';
+    const g=ACT.guide,b=guideBlock(),lg=guideEntry(),cards=guideCards();
+    const total='<span id="pgGuideTotal">'+mmss(guideElapsed()/1000)+'</span>';
+    const topbar=(label,canPause)=>'<div class="tb"><button data-pa="closeOv" aria-label="Minimize">'+ic('back')+'</button><div class="guide-toplabel"><span class="lab">'+esc(label)+'</span><span class="guide-total">Total '+total+'</span></div><button data-pa="'+(canPause?'guidePause':'guideMenu')+'" aria-label="'+(canPause?'Pause or resume':'Workout options')+'">'+ic(canPause?(g.run.pausedAt!=null?'play':'pause'):'menu')+'</button></div>';
+    if(g.mode==='done'){
+      const done=cards.filter(x=>(ACT.log[x.key]||{}).status==='done').length,partial=cards.filter(x=>(ACT.log[x.key]||{}).status==='partial').length,bonus=Object.values(ACT.log).reduce((n,x)=>n+(x.guided?x.guided.bonus:0),0);
+      return '<div class="timer done guide-screen">'+topbar('Workout complete',false)+'<div class="mid"><div class="guide-success">✓</div><div class="ex">'+esc(ACT.name)+'</div><div class="clock">'+mmss(guideElapsed()/1000)+'</div><div class="det">'+done+'/'+cards.length+' blocks completed'+(partial?' · '+partial+' partial':'')+(bonus?' · '+bonus+' bonus':'')+'</div><div class="guide-review">'+cards.map(x=>'<div><span>'+esc(cardTitle(x.c))+'</span><span>'+esc(resultLine(x.c,ACT.log[x.key]||{})||'—')+'</span></div>').join('')+'</div></div><div class="ctl"><button data-pa="actNotes">Notes</button><button class="main" data-pa="actFinish">Save workout</button></div></div>';
+    }
+    if(!b||!lg||!g.run)return '<div class="empty">Workout cannot resume.</div>';
+    const z=guideStats(lg),run=g.run,p=WAGGuide.position(run,Date.now());
+    if(g.mode==='choice'){
+      const next=cards[g.block+1];
+      return '<div class="timer done guide-screen">'+topbar(b.phase,false)+'<div class="mid"><div class="guide-success">✓</div><div class="ex">Block complete</div><div class="det">'+esc(cardTitle(b.c))+'</div><div class="next">'+(z.missed.length?z.missed.length+' step(s) not confirmed · ':'')+(z.bonus?z.bonus+' bonus completed':'Planned rounds finished')+'</div>'+guideGrid(z,-1)+'<div class="next">Next: '+esc(next?cardTitle(next.c):'Workout summary')+'</div></div><div class="guide-choices"><button class="btn block" data-pa="guideBonus">+ Bonus round</button><button class="btn gray block" data-pa="guideContinue">Continue workout</button></div></div>';
+    }
+    if(p.done)return '<div class="timer done guide-screen"><div class="mid">Moving to next exercise…</div></div>';
+    const q=p.segment,active=g.offset+q.cell,early=run.early,kind=early?'rest':q.kind,previous=run.plan.segments[run.step-1];
+    const switching=q.kind==='work'&&q.side&&previous&&previous.side&&previous.side!==q.side&&previous.cell===q.cell&&p.elapsed<2200;
+    const clock=p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
+    const name=early?'Rest':q.name,set=q.set!=null&&lg.sets?lg.sets[q.set]:null;
+    const det=[q.reps?q.reps+' reps':'',q.target,q.desc,q.load?loadText(q.load,q.name):''].filter(Boolean).join(' · ');
+    const confirm=q.kind==='work'&&!early&&(q.dur==null||q.earlyRest||q.manualFinish);
+    const paused=run.pausedAt!=null;
+    return '<div class="timer '+kind+' guide-screen">'+topbar(b.phase+' · '+(g.block+1)+'/'+cards.length,true)+'<div class="guide-phase">'+esc(FMT[b.c.format]||b.c.format)+' · '+esc(cardTitle(b.c))+'</div>'+
+      '<div class="mid"><div class="ex">'+esc(name)+(q.kind==='work'&&!early&&!q.grouped?guideBtn(q.name):'')+'</div>'+
+      (q.side&&!early?'<div class="guide-side '+(switching?'switch':'')+'" id="pgGuideSide">'+(switching?'SWITCH · ':'')+esc(q.side.toUpperCase())+' SIDE</div>':'')+
+      (!early&&det?'<div class="det">'+esc(det)+'</div>':'')+
+      (!early&&q.grouped?'<div class="steps">'+(q.steps||[]).map(st=>esc(stepText(st))+' '+stepGuide(st)).join('<br>')+'</div>':'')+
+      (!early&&q.scheme?'<div class="det">Reps: '+esc(q.scheme.join(' – '))+'</div>':'')+
+      '<div class="clock" id="pgGuideClock">'+(paused?'II':clock)+'</div><div class="guide-clocklabel">'+(paused?'PAUSED':p.remaining==null?'ELAPSED':early?'REST UNTIL NEXT INTERVAL':'REMAINING')+'</div>'+
+      (!early&&q.counter?'<div class="counter"><button data-pa="guideCounter" data-pv="-1">−</button><div><b>'+run.counter+'</b><div class="small">rounds'+(q.roundGoal?' / '+q.roundGoal:'')+'</div></div><button data-pa="guideCounter" data-pv="1">+</button></div>':'')+
+      (!early&&set&&q.kind==='work'?'<div class="guide-setinput">'+(!set.time?'<label>Actual reps<input inputmode="numeric" id="pgGuideReps" value="'+esc(set.reps)+'"></label>':'')+'<label>Weight ('+esc(set.unit||UNIT())+')<input inputmode="decimal" id="pgGuideLoad" value="'+esc(set.load)+'" placeholder="'+esc(set.plan||'Optional')+'"></label></div>':'')+
+      (!early&&q.notes&&q.notes.length?'<div class="guide-notes">'+q.notes.map(n=>esc(n)).join(' · ')+'</div>':'')+
+      '<div class="next">Next: '+esc(guideNext(g))+'</div></div>'+guideGrid(z,q.cell>=0?active:-1)+
+      '<div class="ctl">'+(paused?'<button class="main" data-pa="guidePause">Resume</button>':confirm?'<button class="main" data-pa="guideComplete">Press when complete</button>':q.kind==='rest'&&q.dur==null?'<button class="main" data-pa="guideComplete">Ready</button>':'')+
+      (!paused&&q.kind==='rest'&&q.dur!=null&&!early?'<button data-pa="guideSkip">Skip rest</button>':'')+
+      (!paused&&q.kind==='work'&&!early?'<button data-pa="guideSkip">Skip</button>':'')+
+      (!paused?'<button data-pa="guideMenu" aria-label="Workout options">'+ic('menu',20)+'</button>':'')+'</div></div>';
+  }
+  function guideDraw(){const o=OV.find(x=>x.guided);if(o)o.redraw();}
+  function guideBind(o){
+    const lg=guideEntry(),g=ACT&&ACT.guide;if(!lg||!g||!g.run||g.mode!=='work')return;
+    const q=g.run.plan.segments[g.run.step],set=q&&q.set!=null&&lg.sets&&lg.sets[q.set];
+    if(set){const reps=o.box.querySelector('#pgGuideReps'),load=o.box.querySelector('#pgGuideLoad');
+      if(reps)reps.oninput=()=>{set.reps=reps.value.slice(0,12);saveAct();};
+      if(load)load.oninput=()=>{set.load=load.value.slice(0,20);saveAct();};}
+    const cur=o.box.querySelector('.guide-cell.current');if(cur){const scroll=o.box.querySelector('.guide-gridscroll');if(scroll){const r=cur.getBoundingClientRect(),b=scroll.getBoundingClientRect();if(r.bottom>b.bottom||r.top<b.top)scroll.scrollTop+=r.top-b.top-24;}}
+  }
+  function openGuided(){
+    guideTick();stopRest();
+    openOv({full:true,act:true,live:false,guided:true,render:guidedView,after:guideBind,onClose:()=>{wake(false);const w=W();if(w)w.render();}});
+    if(ACT.guide.mode==='work')wake(true);
+  }
+  setInterval(()=>{
+    if(!ACT||!ACT.guide||!window.WAGGuide)return;
+    const changed=guideTick(),o=OV.find(x=>x.guided);if(!o)return;
+    if(changed){o.redraw();try{if(navigator.vibrate&&document.visibilityState==='visible')navigator.vibrate(55);}catch(e){}return;}
+    const g=ACT.guide,clock=o.box.querySelector('#pgGuideClock'),total=o.box.querySelector('#pgGuideTotal');
+    if(total)total.textContent=mmss(guideElapsed()/1000);
+    if(g.mode==='work'&&g.run){const p=WAGGuide.position(g.run,Date.now());
+      if(clock&&!p.done)clock.textContent=g.run.pausedAt!=null?'II':p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
+      const side=o.box.querySelector('#pgGuideSide');if(side&&side.classList.contains('switch')&&p.elapsed>=2200){side.classList.remove('switch');side.textContent=p.segment.side.toUpperCase()+' SIDE';}
+    }
+  },200);
+  A.guidePause=()=>{guideTick();guidePause();guideDraw();};
+  A.guideComplete=()=>{guideTick();if(ACT&&ACT.guide&&ACT.guide.mode==='work'){guideAdvance('complete');guideDraw();}};
+  A.guideSkip=async()=>{
+    guideTick();const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;
+    const q=g.run.plan.segments[g.run.step];if(!q)return;
+    if(q.kind==='rest'||q.kind==='prep'){guideAdvance('skip');guideDraw();return;}
+    const run=g.run,stamp=run.step,wasPaused=run.pausedAt!=null;
+    if(!wasPaused)guidePause();
+    const r=await ask({title:'Skip this movement?',body:'It will be recorded as skipped, not completed.',buttons:[{label:'Keep going',v:'no',cls:'gray'},{label:'Skip',v:'yes'}]});
+    if(!ACT||ACT.guide!==g||g.run!==run||run.step!==stamp)return;
+    if(run.pausedAt!=null)guidePause();
+    if(r&&r.v==='yes')guideAdvance('skip');else if(wasPaused)guidePause();guideDraw();
+  };
+  A.guideCounter=v=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='work'||g.run.pausedAt!=null)return;g.run.counter=Math.max(0,g.run.counter+(+v||0));saveAct();guideDraw();};
+  A.guideBonus=()=>{guideBonus();wake(true);guideDraw();};
+  A.guideContinue=()=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='choice')return;guideFinishBlock(Date.now());guideDraw();};
+  A.guideMenu=()=>menu(ACT?ACT.name:'',[{label:'Workout notes',a:'guideNotes'},ACT&&ACT.guide.mode==='work'?{label:'End this block early',a:'guideEnd'}:null,{label:'Finish workout now',a:'actFinish'},{label:'Discard workout',a:'guideDiscard',danger:true}]);
+  A.guideNotes=async()=>{const g=ACT&&ACT.guide,was=g&&g.run&&g.run.pausedAt!=null;if(g&&g.mode==='work'&&!was)guidePause();await A.actNotes();if(ACT&&ACT.guide===g&&g.mode==='work'&&!was&&g.run.pausedAt!=null)guidePause();guideDraw();};
+  A.guideDiscard=async()=>{const g=ACT&&ACT.guide,was=g&&g.run&&g.run.pausedAt!=null;if(g&&g.mode==='work'&&!was)guidePause();await A.actDiscard();if(ACT&&ACT.guide===g&&g.mode==='work'&&!was&&g.run.pausedAt!=null)guidePause();guideDraw();};
+  A.guideEnd=async()=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;const was=g.run.pausedAt!=null;if(!was)guidePause();const r=await ask({title:'End this block?',body:'Completed steps are kept. Remaining steps are not marked done.',buttons:[{label:'Keep going',v:'no',cls:'gray'},{label:'End block',v:'yes'}]});if(!ACT||ACT.guide!==g)return;if(g.run.pausedAt!=null&&!was)guidePause();if(r&&r.v==='yes'){if(g.run.pausedAt!=null)guidePause();guideFinishBlock(Date.now(),true);}guideDraw();};
+
   function vActive() {
     if (!ACT) return '<div class="empty">No workout running.</div>';
     const cards = allCards(ACT.snap), done = cards.filter(x => (ACT.log[x.key] || {}).status).length;
@@ -1636,7 +1735,7 @@
       else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
     } catch (e) {}
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && OV.some(o => o.timerK || (o.stepTimer && o.st.end != null && remainingMs(o.st) > 0))) wake(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && OV.some(o => (o.guided && ACT && ACT.guide && ACT.guide.mode==='work') || o.timerK || (o.stepTimer && o.st.end != null && remainingMs(o.st) > 0))) wake(true); });
   function timerView(k) {
     const c = cardAt(k), lg = logOf(k), segs = buildSegs(c);
     let tick = 0, lastI = -1;

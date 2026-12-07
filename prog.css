@@ -190,3 +190,42 @@
 .pg .ex-guide .ex-note{margin-top:10px}
 .pg .ex-image,.pg .ex-diagram{display:block;max-height:210px;width:100%;object-fit:contain;margin:12px 0;border-radius:10px;background:#e3efcd}
 .pg .ex-guide .btn.gray{background:#27341a;color:#eaf4d0}
+
+/* Continuous workout screen; keep the original lime work and blue rest colors. */
+.pg .guide-screen{overflow-y:auto;gap:8px}
+.pg .guide-screen .mid{min-height:0;flex:1 0 auto;gap:5px;padding:8px 0}
+.pg .guide-screen .ex{font-size:clamp(24px,7vw,42px);overflow-wrap:anywhere}
+.pg .guide-screen .clock{font-size:clamp(64px,22vw,112px);margin:7px 0 0}
+.pg .guide-toplabel{display:flex;flex-direction:column;align-items:center;min-width:0;text-align:center}
+.pg .guide-toplabel .lab{font-size:12px;letter-spacing:.035em}
+.pg .guide-total{font-size:12px;opacity:.75;font-weight:650;font-variant-numeric:tabular-nums}
+.pg .guide-phase{text-align:center;font-size:12px;opacity:.7;font-weight:700}
+.pg .guide-clocklabel{font-size:11px;font-weight:800;letter-spacing:.08em;opacity:.65}
+.pg .guide-side{font-weight:900;letter-spacing:.06em;font-size:20px;margin:5px auto;padding:3px 14px;border:1px solid currentColor;border-radius:99px}
+.pg .guide-side.switch{background:#151b0c;color:#c6f432;animation:pg-guide-switch .5s ease-in-out 3 alternate}
+@keyframes pg-guide-switch{to{transform:scale(1.08)}}
+.pg .guide-gridwrap{padding:8px 9px;background:rgba(0,0,0,.13);border-radius:12px;margin:0 0 7px}
+.pg .guide-gridlabel{display:flex;justify-content:space-between;font-size:11px;font-weight:800;opacity:.8;margin-bottom:5px}
+.pg .guide-gridscroll{max-height:126px;overflow:auto;position:relative}
+.pg .guide-gridrow{display:flex;gap:5px;align-items:center;margin:3px 0}
+.pg .guide-round{font-size:10px;font-weight:700;min-width:15px;text-align:center}
+.pg .guide-grid{display:grid;gap:4px;flex:1;min-width:0}
+.pg .guide-cell{border-radius:4px;background:rgba(0,0,0,.15);height:22px;display:grid;place-items:center;font-size:11px;font-weight:700}
+.pg .guide-cell.current{outline:1.5px solid currentColor;background:rgba(255,255,255,.25)}
+.pg .guide-cell.complete{background:#253a15;color:#e7ffbc}
+.pg .guide-cell.missed{background:#8d471e;color:#fff}
+.pg .guide-screen.done .guide-gridwrap{background:#252a30}
+.pg .guide-screen.done .guide-cell{background:#393f47;color:#dbe1e8}
+.pg .guide-screen.done .guide-cell.complete{background:#c6f432;color:#15200e}
+.pg .guide-screen.done .guide-cell.missed{background:#8d471e;color:#fff}
+.pg .guide-choices{display:grid;gap:10px}
+.pg .guide-success{font-size:44px;color:var(--lime);font-weight:900}
+.pg .guide-screen .ctl button{min-height:48px;min-width:0;padding:6px;font-size:14px}
+.pg .guide-screen .ctl button.main{flex:2}
+.pg .guide-setinput{display:flex;justify-content:center;gap:10px;margin:4px auto;max-width:280px}
+.pg .guide-setinput label{flex:1;font-size:11px;font-weight:700;max-width:130px}
+.pg .guide-setinput input{background:rgba(255,255,255,.45);border:1px solid rgba(0,0,0,.25);color:#141a10;padding:7px;text-align:center}
+.pg .guide-notes{font-size:12px;opacity:.8;line-height:1.3}
+.pg .guide-review{margin-top:8px;max-height:180px;overflow:auto;text-align:left}
+.pg .guide-review>div{display:flex;justify-content:space-between;gap:8px;padding:7px 0;border-bottom:1px solid #343a40;font-size:12px}
+@media(prefers-reduced-motion:reduce){.pg .guide-side.switch{animation:none}}
