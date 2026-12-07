@@ -63,12 +63,14 @@
   const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, hist: HIST, threads: THREADS, ai: HAS_AI, me: ME }), 200); };
   let QUEUE = LS.get('queue', []);
   /** Rows [{t, row}] or [{t, del: id}]: applied here at once, then saved to the Sheet in the background, in order. */
-  function write(ops) {
+  function write(ops, skipExercise = false) {
     ops = [].concat(ops).filter(Boolean);
     ops.forEach(o => { if (o.row) o.row = Object.assign({}, o.row, { updated: Date.now() }); applyOp(o); });
     persist(); render();
     QUEUE.push(...ops); LS.set('queue', QUEUE);
-    return flush();
+    const result=flush();
+    if(!skipExercise){const rows=ops.filter(o=>o.t==='Sessions'&&o.row).map(o=>o.row);if(rows.length)result.then(r=>{if(r&&r.ok&&!r.refused.some(x=>x.t==='Sessions'))queueExerciseLinks(rows).catch(()=>{});});}
+    return result;
   }
   // Resolves { ok, refused: [{t, id, error}] }. A change the server refuses is dropped from the queue (and reported);
   // a network failure keeps the queue and tries again in 15 seconds.
@@ -120,6 +122,156 @@
   const nCards = p => { const n = allCards(p).length; return n + ' card' + (n === 1 ? '' : 's'); };
   const allCards = p => p.phases.flatMap((ph, pi) => ph.cards.map((c, ci) => ({ c, pi, ci, key: pi + '.' + ci, phase: ph.name })));
   // Any session in the group (yours or someone else's): there is one shared copy of each.
+
+  // Shared exercise catalog; image bytes only arrive when opening an individual guide.
+  let EX_INDEX=[], EX_LOADED=false, EX_LOADING=null, EX_CHAIN=Promise.resolve();
+  const EX_CARDS=new Map();
+  const exKey=x=>String(x||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
+  function exLookup(name) {
+    const k=exKey(name);
+    return EX_INDEX.find(x=>x.id===name||exKey(x.name)===k||(x.aliases||[]).some(a=>exKey(a)===k));
+  }
+  function sessionExercises(p) {
+    const names=new Map();
+    function visit(st) {
+      if(st.parts&&st.parts.length){st.parts.forEach(visit);return;}
+      const n=String(st.name||'').trim();
+      if(n&&exKey(n)&&!/^(rest|recover|recovery|break|complex)$/i.test(n))names.set(exKey(n),n);
+    }
+    allCards(p).forEach(({c})=>(c.steps||[]).forEach(visit));
+    return [...names.values()];
+  }
+  function sessionMeta(x) {
+    const m={};
+    if(+x.difficulty>=1&&+x.difficulty<=5)m.difficulty=Math.round(+x.difficulty);
+    if(['strength','conditioning','mobility','hybrid'].includes(x.category))m.category=x.category;
+    if(['easy','moderate','hard'].includes(x.intensity))m.intensity=x.intensity;
+    if(Array.isArray(x.equipment))m.equipment=x.equipment.slice(0,8);
+    if(Array.isArray(x.muscles))m.muscles=x.muscles.slice(0,8);
+    return m;
+  }
+  function loadExerciseIndex(force=false) {
+    if(EX_LOADING)return EX_LOADING;
+    if(EX_LOADED&&!force)return Promise.resolve(true);
+    EX_LOADING=W().api('progExerciseIndex',{},true).then(j=>{
+      if(!j||!Array.isArray(j.index))return false;
+      EX_INDEX=j.index;EX_LOADED=true;return true;
+    }).finally(()=>{EX_LOADING=null;});
+    return EX_LOADING;
+  }
+  function queueExerciseLinks(rows) {
+    EX_CHAIN=EX_CHAIN.catch(()=>{}).then(async()=>{
+      if(!await loadExerciseIndex())return false;
+      const targets=rows.filter(r=>{const cur=byId('Sessions',r.id);return cur&&cur.text===r.text;});
+      const names=new Map();
+      targets.forEach(r=>sessionExercises(parsed(r)).forEach(n=>{if(!exLookup(n))names.set(exKey(n),n);}));
+      const missing=[...names.values()];let ok=true;
+      for(let i=0;i<missing.length;i+=40){
+        const j=await W().api('progExerciseResolve',{names:missing.slice(i,i+40)},true);
+        if(!j||!Array.isArray(j.index)){ok=false;continue;}EX_INDEX=j.index;
+      }
+      const ops=[];
+      targets.forEach(r=>{
+        const cur=byId('Sessions',r.id);if(!cur||cur.text!==r.text)return;
+        const refs=Object.create(null);
+        sessionExercises(parsed(cur)).forEach(n=>{const x=exLookup(n);if(x)refs[exKey(n)]=x.id;});
+        if(JSON.stringify(cur.exerciseRefs||{})!==JSON.stringify(refs))ops.push({t:'Sessions',row:Object.assign({},cur,{exerciseRefs:refs})});
+      });
+      if(ops.length){const result=await write(ops,true);ok=ok&&!!(result&&result.ok&&!result.refused.length);}
+      return ok;
+    });
+    return EX_CHAIN;
+  }
+  function guideBtn(name) {
+    if(!name||/^(rest|recover|recovery|break|complex)$/i.test(name))return '';
+    const hit=exLookup(name), key=exKey(name);
+    const saved=S.Sessions.concat(SHARED).find(x=>x.exerciseRefs&&x.exerciseRefs[key]);
+    const ref=hit?hit.id:saved?saved.exerciseRefs[key]:name;
+    return '<button class="ex-help" data-pa="exGuide" data-pv="'+esc(ref)+'" aria-label="How to do '+esc(name)+'" title="Exercise guide">?</button>';
+  }
+  function stepGuide(st){return st.parts&&st.parts.length?st.parts.map(p=>guideBtn(p.name)).join(''):guideBtn(st.name);}
+  function cardGuides(c){return (c.steps||[]).map(stepGuide).join('');}
+  // Original, simple reference drawings (side-view, not a substitute for coaching).
+  const EX_DRAW={
+    goblet:['53,40 52,80 50,110 50,140 67,140|52,80 59,110 59,140 76,140|53,45 42,65 65,59','163,64 141,100 183,106 176,140 193,140|141,100 175,111 168,140 184,140|163,69 153,87 177,74'],
+    swing:['57,64 31,91 58,111 52,140 70,140|31,91 48,115 45,140 61,140|57,64 49,89 25,111','159,40 159,83 157,111 157,140 175,140|159,83 165,112 165,140 182,140|159,45 179,49 201,52'],
+    pushup:['69,82 34,103 17,117 4,140 14,140|69,82 69,111 69,140 85,140','183,112 145,119 125,128 114,140 124,140|183,112 165,125 180,140 197,140'],
+    plank:['99,86 52,99 24,114 7,140 20,140|99,86 99,140 122,140'],
+    lunge:['53,40 53,81 52,110 52,140 68,140|53,81 58,110 58,140 76,140|53,45 43,72 43,92','159,61 159,101 190,104 190,140 207,140|159,101 127,134 111,140 101,140|159,66 147,88 147,104']
+  };
+  const EX_HEAD={goblet:[[53,28],[163,52]],swing:[[63,55],[159,28]],pushup:[[80,72],[195,106]],plank:[[111,76]],lunge:[[53,28],[159,49]]};
+  const EX_BELL={goblet:[[67,58],[180,74]],swing:[[24,117],[206,60]]};
+  const EX_LABEL={goblet:['Stand','Squat'],swing:['Hinge','Stand tall'],pushup:['High plank','Lower'],plank:['Hold'],lunge:['Stand','Step back']};
+  function exerciseDiagram(kind){
+    if(!Object.prototype.hasOwnProperty.call(EX_DRAW,kind))return '';
+    const ps=EX_DRAW[kind], width=ps.length===1?136:220;
+    return '<svg class="ex-diagram" viewBox="0 0 '+width+' 164" role="img" aria-label="Simplified movement diagram"><rect width="100%" height="100%" rx="10" fill="#e3efcd"/><path d="M4 141H'+(width-4)+'" stroke="#82936c" stroke-width="1.5"/>'+ps.map((p,i)=>{
+      const h=EX_HEAD[kind][i],k=EX_BELL[kind]&&EX_BELL[kind][i];
+      return p.split('|').map(l=>'<polyline points="'+l+'" fill="none" stroke="#283320" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>').join('')+'<circle cx="'+h[0]+'" cy="'+h[1]+'" r="10" fill="#283320"/>'+(k?'<circle cx="'+k[0]+'" cy="'+k[1]+'" r="7" fill="#6a8627"/><path d="M'+(k[0]-4)+' '+(k[1]-5)+'v-7h8v7" stroke="#6a8627" stroke-width="3" fill="none"/>':'')+'<text x="'+(ps.length===1?68:i*110+55)+'" y="156" text-anchor="middle" font-size="9" fill="#283320" font-weight="600">'+EX_LABEL[kind][i]+'</text>';
+    }).join('')+'</svg>';
+  }
+  function exerciseGuideHtml(st){
+    if(st.error)return '<h2>'+esc(st.name)+'</h2><p class="muted">'+esc(st.error)+'</p><button class="btn block" data-pa="exRetry">Try again</button>';
+    if(!st.card)return '<h2>'+esc(st.name)+'</h2><p class="muted">Loading exercise guide…</p>';
+    const x=st.card, image=typeof st.image==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(st.image)?st.image:'';
+    return '<div class="ex-guide"><div class="row"><div class="grow"><div class="tiny">Exercise guide</div><h2>'+esc(x.name)+'</h2></div><button class="ibtn" data-pa="closeOv" aria-label="Close guide">'+ic('close',20)+'</button></div>'+
+      (image?'<img class="ex-image" alt="Exercise reference picture" src="'+esc(image)+'">':exerciseDiagram(x.illustration))+
+      '<div class="chips wrap">'+[x.equipment,x.category,x.difficulty?'Difficulty '+x.difficulty+'/5':'',x.unilateral?'Each side':''].filter(Boolean).map(t=>'<span class="chip">'+esc(t)+'</span>').join('')+'</div>'+
+      (x.status==='draft'?'<div class="ex-note">AI-generated draft · not yet reviewed</div>':'')+
+      (x.description?'<div class="ex-label">How to perform</div><p>'+esc(x.description)+'</p>':'<p>No verified description yet.</p>')+
+      ((x.cues||[]).length?'<div class="ex-label">Technique cues</div><ul>'+x.cues.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ul>':'')+
+      ((x.muscles||[]).length?'<div class="ex-label">Muscles</div><p>'+esc(x.muscles.join(' · '))+'</p>':'')+
+      (!image&&!x.illustration?'<p class="ex-note">Illustration not yet added.</p>':'')+
+      (FL().admin?'<div class="btns"><button class="btn gray sm" data-pa="exUpload">'+(image?'Replace image':'Add image')+'</button><button class="btn gray sm" data-pa="exReview">Edit / review</button></div>':'')+'</div>';
+  }
+  function rememberGuide(o,j){
+    Object.assign(o.ex,{card:j.card,image:j.image||'',error:''});
+    const entry={card:j.card,image:j.image||''};
+    EX_CARDS.set(j.card.id,entry);EX_CARDS.set(o.ex.name,entry);
+    if(OV.includes(o))o.redraw();
+  }
+  async function fetchGuide(o,force=false){
+    const st=o.ex,hit=exLookup(st.name),key=hit?hit.id:st.name;
+    if(!force&&EX_CARDS.has(key)){Object.assign(st,EX_CARDS.get(key),{error:''});if(OV.includes(o))o.redraw();return;}
+    st.error='';st.card=null;if(OV.includes(o))o.redraw();
+    const j=await W().api('progExerciseCard',{name:key},true);
+    if(!OV.includes(o))return;
+    if(!j||!j.card){st.error='Guide unavailable. Check your connection or exercise backend.';o.redraw();return;}
+    rememberGuide(o,j);
+  }
+  function openExerciseGuide(name){
+    const st={name,card:null,image:'',error:''},o=openOv({render:()=>exerciseGuideHtml(st)});
+    o.ex=st;fetchGuide(o);
+  }
+  function pickGuideImage(){
+    return new Promise((resolve,reject)=>{
+      const inp=document.createElement('input');inp.type='file';inp.accept='image/*';inp.hidden=true;
+      inp.oncancel=()=>{inp.remove();resolve(null);};
+      inp.onchange=()=>{
+        const f=inp.files&&inp.files[0];inp.remove();if(!f)return resolve(null);
+        const url=URL.createObjectURL(f),img=new Image();
+        img.onload=()=>{try{
+          const c=document.createElement('canvas'),k=Math.min(1,420/Math.max(img.naturalWidth,img.naturalHeight));
+          c.width=Math.max(1,Math.round(img.naturalWidth*k));c.height=Math.max(1,Math.round(img.naturalHeight*k));
+          const ctx=c.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,c.width,c.height);ctx.drawImage(img,0,0,c.width,c.height);
+          let q=.8,d=c.toDataURL('image/jpeg',q);while(d.length>40000&&q>.2){q-=.1;d=c.toDataURL('image/jpeg',q);}
+          if(d.length>40000)throw Error('Choose a smaller image.');resolve(d);
+        }catch(e){reject(e);}finally{URL.revokeObjectURL(url);}};
+        img.onerror=()=>{URL.revokeObjectURL(url);reject(Error('Could not open this image.'));};img.src=url;
+      };
+      document.body.appendChild(inp);inp.click();
+    });
+  }
+  function exerciseLibrary(){
+    const st={q:'',loading:true,error:false};
+    const o=openOv({full:true,render:()=>{
+      const q=exKey(st.q),rows=EX_INDEX.filter(x=>!q||exKey([x.name,x.equipment,x.category].concat(x.aliases||[],x.muscles||[]).join(' ')).includes(q));
+      return '<div class="fbar"><button class="ibtn" data-pa="closeOv" aria-label="Back">'+ic('back')+'</button><div class="t">Exercise library</div><span style="width:40px"></span></div><div class="fbody"><input id="pgExQ" placeholder="Search movements, equipment, muscles" value="'+esc(st.q)+'"><div class="hint">One shared card per exercise. Images load only when you open a guide.</div><button class="btn gray block sm" data-pa="exBackfill">Link my existing workouts</button>'+
+      (st.loading?'<p class="muted">Loading…</p>':st.error?'<p class="muted">Exercise library unavailable. Close and try again.</p>':rows.map(x=>'<button class="menu-item" data-pa="exGuide" data-pv="'+esc(x.id)+'"><span class="grow"><b>'+esc(x.name)+'</b><div class="small muted">'+esc([x.equipment,x.category,x.difficulty?'Difficulty '+x.difficulty+'/5':'',x.status==='draft'?'Draft':'',x.status==='pending'?'Needs guide':''].filter(Boolean).join(' · '))+'</div></span>'+ic('chev',18)+'</button>').join('')||'<div class="empty">No matching exercises.</div>')+'</div>';
+    },after:o=>{const i=o.box.querySelector('#pgExQ');if(i)i.oninput=()=>{st.q=i.value;const pos=i.selectionStart;o.redraw();const n=o.box.querySelector('#pgExQ');n.focus();n.setSelectionRange(pos,pos);};}});
+    o.exLib=st;loadExerciseIndex(true).then(ok=>{st.loading=false;st.error=!ok;if(OV.includes(o))o.redraw();});
+  }
+
   const sesById = id => byId('Sessions', id) || SHARED.find(s => s.id === id);
   const isMine = id => !!byId('Sessions', id);
   /** "Last done by Momnie on 11/28/26" (anyone in the group), or "Not done yet". */
@@ -153,7 +305,7 @@
   /** "Basic kettlebell routine | ~30 min" */
   // Minutes: the AI's estimate saved with the session, else worked out from the sets and timers.
   const minsOf = (s, p) => +s.minutes > 0 ? +s.minutes : estMin(p || parsed(s));
-  const sesMeta = (s, p) => { p = p || parsed(s); return `${esc(summaryOf(s, p))} | ~${minsOf(s, p)} min`; };
+  const sesMeta = (s, p) => { p = p || parsed(s); return [esc(summaryOf(s,p)), '~'+minsOf(s,p)+' min',s.difficulty?'Difficulty '+esc(s.difficulty)+'/5':'',s.intensity?esc(cap1(s.intensity)):''].filter(Boolean).join(' · '); };
   /** Card details from the AI (name, summary, minutes, tags) for session text already in the format. Null without the AI. */
   async function describe(text) {
     if (!HAS_AI) return null;
@@ -203,7 +355,7 @@
   }
   function stepText(st, withLoad = true) {
     if (!st) return '';
-    const amt = st.amount ? st.amount.raw || (st.amount.sec ? mmss(st.amount.sec) : '') : '';
+    const amt = st.amount ? (st.amount.raw || (st.amount.sec ? mmss(st.amount.sec) : ''))+(st.sideEach?' / side':'') : '';
     const reps = st.reps ? st.reps + (st.side ? '/side' : '') : '';
     let s = [st.label, amt || reps, st.name].filter(Boolean).join(' ');
     if (st.complex && st.parts) s = 'Complex: ' + st.parts.map(p => stepText(p, false)).join(', ');
@@ -368,7 +520,7 @@
   // ---------- the library (everyone's sessions, one copy each) ----------
   const sesRow = (s, a, v) => `<button class="menu-item" data-pa="${a}" data-pv="${esc(v)}"><span class="grow">${esc(s.name)}<div class="small muted">${sesMeta(s)}</div><div class="lastby">${lastBy(s)}</div></span>${ic('chev', 18)}</button>`;
   function library(q) {
-    const match = s => !q || norm(s.name + (s.tags || []).join('') + (s.ownerName || '')).includes(norm(q));
+    const match = s => !q || exKey([s.name,s.ownerName,s.category,s.intensity].concat(s.tags||[],s.equipment||[],s.muscles||[],sessionExercises(parsed(s))).join(' ')).includes(exKey(q));
     return S.Sessions.concat(SHARED).filter(match).map(s => ({ s, v: s.id })).sort((a, b) => a.s.name.localeCompare(b.s.name));
   }
   /** Pick from the one library (yours and everyone's). Resolves a session id, 'rest', or null. */
@@ -420,15 +572,24 @@
     curTab() === 'planner' ? { label: 'Clear this week', a: 'clearWeek', danger: true } : null,
     { label: 'Your maxes (for % loads)', a: 'maxes' },
     { label: 'Weights in ' + (UNIT() === 'lb' ? 'kg instead of lb' : 'lb instead of kg'), a: 'unitFlip' },
+    { label: 'Exercise library', a: 'exLibrary' },
     { label: 'Refresh', a: 'reload' }
   ]);
   A.reload = () => load();
+  A.exLibrary = () => exerciseLibrary();
+  A.exGuide = name => openExerciseGuide(name);
+  A.exRetry = (_,el) => {const o=ovOf(el);if(o&&o.ex)fetchGuide(o,true);};
+  A.exBackfill = async (_,el) => {const o=ovOf(el);if(o.busy)return;o.busy=true;toast('Linking exercise guides…');try{const ok=await queueExerciseLinks(S.Sessions.slice());toast(ok?'Exercise links updated':'Some guides could not be linked. Try again.');}finally{o.busy=false;if(OV.includes(o))o.redraw();}};
+  A.exUpload = async (_,el) => {const o=ovOf(el);if(!o.ex||!o.ex.card||!FL().admin||o.busy)return;o.busy=true;try{const data=await pickGuideImage();if(!data||!OV.includes(o))return;const j=await W().api('progExerciseImage',{id:o.ex.card.id,data});if(j&&j.card){EX_CARDS.clear();rememberGuide(o,j);toast('Shared image saved');}}catch(e){toast(e.message);}finally{o.busy=false;}};
+  A.exReview = async (_,el) => {const o=ovOf(el);if(!o.ex||!o.ex.card||!FL().admin||o.busy)return;const x=o.ex.card;const r=await ask({title:'Review exercise instructions',body:'Edit the shared guide. These instructions will be reused in every workout.',input:{area:true,value:x.description||''},buttons:[{label:'Cancel',v:'cancel',cls:'gray'},{label:'Next',v:'yes'}]});if(!r||r.v!=='yes'||!r.text.trim())return;const t=await ask({title:'Technique cues',body:'One cue per line.',input:{area:true,value:(x.cues||[]).join('\n')},buttons:[{label:'Cancel',v:'cancel',cls:'gray'},{label:'Save reviewed guide',v:'yes'}]});if(!t||t.v!=='yes')return;o.busy=true;try{const j=await W().api('progExerciseReview',{id:x.id,description:r.text,cues:t.text.split(/\n/).map(y=>y.trim()).filter(Boolean)});if(j&&j.card){EX_CARDS.clear();rememberGuide(o,j);toast('Shared guide updated');}}finally{o.busy=false;}};
+
   A.unitFlip = () => write({ t: 'Settings', row: { id: 'unit', value: UNIT() === 'lb' ? 'kg' : 'lb' } });
 
   // ----- sessions -----
   function vSessions() {
     const list = library(LIBQ.q);
     return `<div class="row" style="gap:8px;margin-top:4px"><input id="pgLibQ" class="grow" placeholder="Search sessions" value="${esc(LIBQ.q)}"><button class="btn sm" data-pa="sesImport" style="flex:none">${ic('plus', 18)}Add</button></div>
+      <button class="btn gray block sm" style="margin-top:8px" data-pa="exLibrary">Exercise library</button>
       ${list.map(({ s, v }) => {
         const p = parsed(s), n = allCards(p).length;
         const nc = (THREADS[s.id] || []).length;
@@ -441,8 +602,8 @@
 
   function sessionBody(p) {
     return (p.notes || []).map(n => `<div class="hint">${esc(n)}</div>`).join('') + p.phases.map(ph => `<div class="phase">${esc(ph.name)}</div>${ph.cards.map(c => `<div class="pcard">
-      <div class="fmt">${FMT[c.format] || c.format}</div><div class="ttl">${esc(cardTitle(c))}</div><div class="ln">${esc(cardSummary(c))}</div>
-      ${c.format !== 'straight' && c.steps.length > 1 ? c.steps.map(st => `<div class="ln">· ${esc(stepText(st))}${st.slot ? ` <span class="dim">(${esc(st.slot)})</span>` : ''}</div>`).join('') : ''}
+      <div class="fmt">${FMT[c.format] || c.format}</div><div class="ttl">${esc(cardTitle(c))} ${c.steps.length===1?cardGuides(c):''}</div><div class="ln">${esc(cardSummary(c))}</div>
+      ${c.format !== 'straight' && c.steps.length > 1 ? c.steps.map(st => `<div class="ln">· ${esc(stepText(st))} ${stepGuide(st)}${st.slot ? ` <span class="dim">(${esc(st.slot)})</span>` : ''}</div>`).join('') : ''}
       ${c.notes.map(n => `<div class="ln" style="color:var(--text)">${esc(n)}</div>`).join('')}</div>`).join('')}`).join('');
   }
   A.sesOpen = (id, el, e, ctx) => {
@@ -591,7 +752,7 @@
     if (textChanged && HAS_AI) describe('# ' + name + '\n' + st.text).then(ds => {
       const d = (ds || [])[0], cur = byId('Sessions', row.id);
       if (!d || !cur || cur.text !== row.text) return;
-      write({ t: 'Sessions', row: Object.assign({}, cur, { minutes: +d.minutes || 0, summary: ownSummary || !d.summary ? cur.summary : d.summary, tags: cur.tags && cur.tags.length ? cur.tags : d.tags || [] }) });
+      write({ t: 'Sessions', row: Object.assign({}, cur, { minutes: +d.minutes || 0, summary: ownSummary || !d.summary ? cur.summary : d.summary, tags: cur.tags && cur.tags.length ? cur.tags : d.tags || [] },sessionMeta(d)) });
     });
   };
 
@@ -747,7 +908,7 @@
       mk.add(k);
       const d = (o.st.details || [])[i] || {};
       ops.push({ t: 'Sessions', row: { id: uid() + i, name: p.name || d.name || 'Imported session ' + (i + 1), summary: String(d.summary || '').slice(0, 80), minutes: +d.minutes || 0,
-        tags: (d.tags && d.tags.length ? d.tags : ps.tags) || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+        tags: (d.tags && d.tags.length ? d.tags : ps.tags) || [], text: textOnly, rating: 0, comments: [], created: Date.now(), ...sessionMeta(d) } });
     });
     if (!ops.length && !same) return toast('Nothing to save');
     if (ops.length) write(ops);
@@ -807,7 +968,7 @@
       const textOnly = body.split('\n').filter(l => !/^\s*tags?\s*:/i.test(l)).join('\n'), k = sessionKey(textOnly);
       if (mk.has(k)) { ids[x.ref] = mk.get(k); return; }   // already in the library: reuse it
       const id = uid() + i; ids[x.ref] = id; mk.set(k, id);
-      ops.push({ t: 'Sessions', row: { id, name: x.name, summary: x.summary, minutes: +x.minutes || 0, tags: x.tags && x.tags.length ? x.tags : ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now() } });
+      ops.push({ t: 'Sessions', row: { id, name: x.name, summary: x.summary, minutes: +x.minutes || 0, tags: x.tags && x.tags.length ? x.tags : ps.tags || [], text: textOnly, rating: 0, comments: [], created: Date.now(), ...sessionMeta(x) } });
     });
     const bids = {};
     P.blocks.forEach((b, i) => { const id = uid() + 'b' + i; bids[norm(b.name)] = id; ops.push({ t: 'Blocks', row: { id, name: b.name, days: b.days.map(d => d.map(r => ids[r]).filter(Boolean)) } }); });
@@ -1010,9 +1171,11 @@
   const saveAct = () => LS.set('active', ACT);
   function startWorkout({ sessionId = null, snap = null, name = '' }) {
     if (ACT) { toast('Finish or discard the current workout first'); openActive(); return; }
+    loadExerciseIndex().catch(()=>{});
     const s = sessionId ? sesById(sessionId) : null;
     const p = snap || (s ? JSON.parse(JSON.stringify(parsed(s))) : { phases: [], notes: [] });
     ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, log: {}, notes: '' };
+    if(window.WAGGuide&&allCards(p).length){ACT.guide={block:0,mode:'work',pausedMs:0,endAt:null};guideBeginBlock(0,Date.now(),true);}
     saveAct(); openActive();
   }
   const logOf = k => (ACT.log[k] = ACT.log[k] || {});
@@ -1020,8 +1183,221 @@
   function openActive() {
     if (!ACT) return;
     if (OV.some(o => o.act)) return;
+    if(ACT.guide&&window.WAGGuide){openGuided();return;}
     openOv({ full: true, live: true, act: true, render: vActive, onClose: () => { const w = W(); if (w) w.render(); } });
   }
+
+  // Continuous workout runner: persisted cursor, deadline, completed cells and actual results.
+  const guideCards=()=>ACT?allCards(ACT.snap):[];
+  const guideBlock=()=>ACT&&ACT.guide?guideCards()[ACT.guide.block]:null;
+  const guideEntry=()=>{const b=guideBlock();return b?logOf(b.key):null;};
+  const guideStats=lg=>lg.guided||(lg.guided={cells:0,cols:1,done:[],missed:[],bonus:0,seconds:0,confirmed:0,unconfirmed:0,skipped:0,movements:[]});
+  function guideElapsed(now=Date.now()){
+    if(!ACT)return 0;const g=ACT.guide;
+    if(!g)return Math.max(0,now-ACT.startAt);
+    const activePause=g.run&&g.run.pausedAt!=null?Math.max(0,(g.endAt||now)-g.run.pausedAt):0;
+    return Math.max(0,(g.endAt||now)-ACT.startAt-(g.pausedMs||0)-activePause);
+  }
+  function guidePlan(c,bonus=false,roundOffset=0){
+    return WAGGuide.compile(c,{bonus,roundOffset,restDefault:+setting('rest',90),unilateral:st=>{const x=exLookup(st.name);return !!(x&&x.unilateral);}});
+  }
+  function guideBeginBlock(i,at,prep=false){
+    const g=ACT.guide,cards=guideCards();
+    while(i<cards.length&&(ACT.log[cards[i].key]||{}).status)i++;
+    g.block=i;
+    if(i>=cards.length){g.mode='done';g.endAt=at;g.run=null;saveAct();return;}
+    const b=cards[i],lg=logOf(b.key),p=guidePlan(b.c),z=guideStats(lg);
+    if(b.c.format==='straight'&&b.c.steps.length)initSets(b.c,lg);
+    z.cells=p.cells;z.cols=p.cols;
+    if(prep)p.segments.unshift({kind:'prep',name:'Get ready',dur:5,steps:[],cell:-1,round:0});
+    g.mode='work';g.offset=0;g.run=WAGGuide.begin(p,at);g.endAt=null;saveAct();
+  }
+  function guideRecord(e){
+    const b=guideBlock(),lg=guideEntry(),g=ACT.guide;if(!b||!lg||!e)return;
+    const s=e.segment,z=guideStats(lg),cell=g.offset+s.cell;
+    if(s.kind==='prep'||s.kind==='rest'||e.alreadyConfirmed)return;
+    const set=s.set!=null&&lg.sets&&lg.sets[s.set],reps=set&&!set.time?String(set.reps||''):String(s.reps||'');
+    const repTarget=!!(s.reps||s.grouped&&s.earlyRest),confirmed=e.reason==='complete'||e.reason==='confirmed-timer';
+    const skipped=e.reason==='skip',missed=skipped||repTarget&&!confirmed;
+    if(missed){if(!z.missed.includes(cell))z.missed.push(cell);if(skipped)z.skipped++;else z.unconfirmed++;}
+    else if(repTarget)z.confirmed++;
+    const secs=Math.max(0,Math.round(e.elapsed/1000));z.seconds+=secs;
+    const movements=s.steps&&s.steps.length?s.steps:[{name:s.name}];
+    // Keep aggregated actual totals, not a long event stream in a single Sheets cell.
+    (s.grouped&&(s.counter||s.manualFinish)&&!repTarget?[]:movements).forEach(st=>{
+      const name=String(st.name||s.name||'Movement').slice(0,80),side=s.side||'';
+      let m=z.movements.find(x=>x.name===name&&x.side===side);
+      if(!m&&z.movements.length<48){m={name,side,sets:0,reps:0,seconds:0,unconfirmed:0};z.movements.push(m);}
+      if(!m)return;if(missed){m.unconfirmed++;return;}m.sets++;
+      const planned=s.grouped?st.reps:reps;if(confirmed&&/^\d+$/.test(String(planned||'')))m.reps+=+planned;
+      if(movements.length===1)m.seconds+=secs;
+    });
+    if(set){
+      if(missed)set.guideMissed=true;
+      if(!e.early){const next=g.run.plan.segments[g.run.step];if(!next||next.kind!=='work'||next.set!==s.set)set.done=!set.guideMissed;}
+    }
+  }
+  function guideSyncGrid(){
+    const lg=guideEntry(),g=ACT.guide;if(!lg||!g.run)return;const z=guideStats(lg);
+    g.run.completed.forEach(c=>{const i=g.offset+c;if(c>=0&&!z.done.includes(i))z.done.push(i);});
+  }
+  function guideResult(lg,c,g){
+    const z=guideStats(lg),r=Object.assign({},lg.result||{}),completed=z.done.filter(n=>!z.missed.includes(n));
+    if(['circuit','superset','complex'].includes(c.format)){
+      r.rounds=0;for(let i=0;i<z.cells;i+=z.cols)if(Array.from({length:Math.min(z.cols,z.cells-i)},(_,j)=>i+j).every(x=>completed.includes(x)))r.rounds++;
+    }
+    if(c.format==='emom'||c.format==='intervals')r.rounds=completed.length;
+    if(['amrap','rft'].includes(c.format))r.rounds=g.run.counter||0;
+    if(c.format==='deathby')r.minutes=completed.length;
+    if(!['emom','intervals','deathby'].includes(c.format)&&z.seconds)r.time=z.seconds;
+    r.note=[z.bonus?z.bonus+' bonus '+(c.format==='emom'?'cycle':'round')+(z.bonus===1?'':'s'):'',z.unconfirmed?z.unconfirmed+' unconfirmed rep target(s)':'',z.skipped?z.skipped+' skipped step(s)':''].filter(Boolean).join(' · ');
+    lg.result=r;
+  }
+  function guideFinishBlock(at,force=false){
+    const g=ACT.guide,b=guideBlock(),lg=guideEntry();if(!b||!lg)return;
+    const z=guideStats(lg);guideSyncGrid();guideResult(lg,b.c,g);
+    const partial=force||z.missed.length||z.done.length<z.cells||(b.c.format==='rft'&&g.run.counter<(b.c.rounds||1));
+    lg.status=partial?'partial':'done';guideBeginBlock(g.block+1,at);
+  }
+  function guideReachedEnd(at){
+    const g=ACT.guide,b=guideBlock(),lg=guideEntry();if(!b||!lg)return;
+    guideSyncGrid();guideResult(lg,b.c,g);
+    if(g.run.plan.repeatable&&guideStats(lg).bonus<20){g.mode='choice';saveAct();}
+    else guideFinishBlock(at);
+  }
+  function guideAdvance(reason='timer',now=Date.now()){
+    if(!ACT||!ACT.guide||ACT.guide.mode!=='work')return false;
+    const g=ACT.guide,run=g.run;if(!run||run.pausedAt!=null)return false;
+    const ev=WAGGuide.advance(run,now,reason);if(!ev)return false;
+    guideRecord(ev);guideSyncGrid();
+    if(!run.plan.segments[run.step])guideReachedEnd(reason==='timer'?run.at:now);
+    if(!ev.early&&g.mode==='work'&&g.run&&g.run.plan.segments[g.run.step]&&g.run.plan.segments[g.run.step].dur==null&&g.run.at<now)g.run.at=now;
+    saveAct();return true;
+  }
+  function guideTick(now=Date.now()){
+    if(!ACT||!ACT.guide||ACT.guide.mode!=='work')return false;
+    let changed=false;
+    for(let i=0;i<720&&ACT.guide.mode==='work';i++){
+      const run=ACT.guide.run;if(!run||run.pausedAt!=null||!WAGGuide.position(run,now).expired)break;
+      if(!guideAdvance('timer',now))break;changed=true;
+    }
+    return changed;
+  }
+  function guidePause(now=Date.now()){
+    const g=ACT&&ACT.guide;if(!g||g.mode!=='work'||!g.run)return;
+    if(g.run.pausedAt!=null)g.pausedMs=(g.pausedMs||0)+Math.max(0,now-g.run.pausedAt);
+    WAGGuide.pause(g.run,now);saveAct();
+  }
+  function guideBonus(){
+    const g=ACT&&ACT.guide,b=guideBlock(),lg=guideEntry();if(!g||g.mode!=='choice'||!b||!lg)return;
+    const z=guideStats(lg);if(z.bonus>=20)return;
+    const p=guidePlan(b.c,true,Math.ceil(z.cells/z.cols));
+    if(['circuit','superset','complex','intervals'].includes(b.c.format)){
+      const c=b.c,last=g.run.plan.segments.slice().reverse().find(x=>x.kind==='work'),rest=c.restEqWork?last&&last.dur:c.rest;
+      if(c.restOpen||rest>0)p.segments.unshift({kind:'rest',name:'Rest',dur:c.restOpen?null:rest,steps:[],cell:-1,round:0});
+    }
+    g.offset=z.cells;z.cells+=p.cells;z.bonus++;g.run=WAGGuide.begin(p,Date.now());g.mode='work';saveAct();
+  }
+
+
+  function guideGrid(z,active){
+    const cols=Math.max(1,z.cols),rows=Math.ceil(z.cells/cols);
+    if(z.cells<=1)return '';
+    return '<div class="guide-gridwrap"><div class="guide-gridlabel"><span>'+z.done.length+' / '+z.cells+' '+(cols>1?'movements':'steps')+'</span><span>'+(z.bonus?'+'+z.bonus+' bonus':'')+'</span></div><div class="guide-gridscroll">'+
+      Array.from({length:rows},(_,r)=>'<div class="guide-gridrow"><span class="guide-round">'+(cols===1?'':String(r+1))+'</span><div class="guide-grid" style="grid-template-columns:repeat('+cols+',minmax(18px,1fr))">'+
+      Array.from({length:Math.min(cols,z.cells-r*cols)},(_,c)=>{const n=r*cols+c,miss=z.missed.includes(n),done=z.done.includes(n);return '<span class="guide-cell '+(miss?'missed':done?'complete':n===active?'current':'')+'" '+(n===active?'aria-current="step"':'')+' aria-label="Step '+(n+1)+(miss?', not confirmed':done?', complete':'')+'">'+(miss?'–':done?'✓':String(cols===1?n+1:c+1))+'</span>';}).join('')+'</div></div>').join('')+'</div></div>';
+  }
+  function guideNext(g){
+    const run=g.run,n=run.plan.segments[run.step+1];
+    if(n)return n.kind==='rest'?'Rest':n.name+(n.side?' · '+n.side:'');
+    if(run.plan.repeatable)return 'Bonus round or continue';
+    const x=guideCards()[g.block+1];return x?cardTitle(x.c):'Workout summary';
+  }
+  function guidedView(){
+    if(!ACT||!ACT.guide)return '<div class="empty">No workout running.</div>';
+    const g=ACT.guide,b=guideBlock(),lg=guideEntry(),cards=guideCards();
+    const total='<span id="pgGuideTotal">'+mmss(guideElapsed()/1000)+'</span>';
+    const topbar=(label,canPause)=>'<div class="tb"><button data-pa="closeOv" aria-label="Minimize">'+ic('back')+'</button><div class="guide-toplabel"><span class="lab">'+esc(label)+'</span><span class="guide-total">Total '+total+'</span></div><button data-pa="'+(canPause?'guidePause':'guideMenu')+'" aria-label="'+(canPause?'Pause or resume':'Workout options')+'">'+ic(canPause?(g.run.pausedAt!=null?'play':'pause'):'menu')+'</button></div>';
+    if(g.mode==='done'){
+      const done=cards.filter(x=>(ACT.log[x.key]||{}).status==='done').length,partial=cards.filter(x=>(ACT.log[x.key]||{}).status==='partial').length,bonus=Object.values(ACT.log).reduce((n,x)=>n+(x.guided?x.guided.bonus:0),0);
+      return '<div class="timer done guide-screen">'+topbar('Workout complete',false)+'<div class="mid"><div class="guide-success">✓</div><div class="ex">'+esc(ACT.name)+'</div><div class="clock">'+mmss(guideElapsed()/1000)+'</div><div class="det">'+done+'/'+cards.length+' blocks completed'+(partial?' · '+partial+' partial':'')+(bonus?' · '+bonus+' bonus':'')+'</div><div class="guide-review">'+cards.map(x=>'<div><span>'+esc(cardTitle(x.c))+'</span><span>'+esc(resultLine(x.c,ACT.log[x.key]||{})||'—')+'</span></div>').join('')+'</div></div><div class="ctl"><button data-pa="actNotes">Notes</button><button class="main" data-pa="actFinish">Save workout</button></div></div>';
+    }
+    if(!b||!lg||!g.run)return '<div class="empty">Workout cannot resume.</div>';
+    const z=guideStats(lg),run=g.run,p=WAGGuide.position(run,Date.now());
+    if(g.mode==='choice'){
+      const next=cards[g.block+1];
+      return '<div class="timer done guide-screen">'+topbar(b.phase,false)+'<div class="mid"><div class="guide-success">✓</div><div class="ex">Block complete</div><div class="det">'+esc(cardTitle(b.c))+'</div><div class="next">'+(z.missed.length?z.missed.length+' step(s) not confirmed · ':'')+(z.bonus?z.bonus+' bonus completed':'Planned rounds finished')+'</div>'+guideGrid(z,-1)+'<div class="next">Next: '+esc(next?cardTitle(next.c):'Workout summary')+'</div></div><div class="guide-choices"><button class="btn block" data-pa="guideBonus">+ Bonus round</button><button class="btn gray block" data-pa="guideContinue">Continue workout</button></div></div>';
+    }
+    if(p.done)return '<div class="timer done guide-screen"><div class="mid">Moving to next exercise…</div></div>';
+    const q=p.segment,active=g.offset+q.cell,early=run.early,kind=early?'rest':q.kind,previous=run.plan.segments[run.step-1];
+    const switching=q.kind==='work'&&q.side&&previous&&previous.side&&previous.side!==q.side&&(previous.cell===q.cell||previous.name===q.name)&&p.elapsed<2200;
+    const clock=p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
+    const name=early?'Rest':q.name,set=q.set!=null&&lg.sets?lg.sets[q.set]:null;
+    const det=[q.reps?q.reps+' reps':'',q.target,q.desc,q.load?loadText(q.load,q.name):''].filter(Boolean).join(' · ');
+    const confirm=q.kind==='work'&&!early&&(q.dur==null||q.earlyRest||q.manualFinish);
+    const paused=run.pausedAt!=null;
+    return '<div class="timer '+kind+' guide-screen">'+topbar(b.phase+' · '+(g.block+1)+'/'+cards.length,true)+'<div class="guide-phase">'+esc(FMT[b.c.format]||b.c.format)+' · '+esc(cardTitle(b.c))+'</div>'+
+      '<div class="mid"><div class="ex">'+esc(name)+(q.kind==='work'&&!early&&!q.grouped?guideBtn(q.name):'')+'</div>'+
+      (q.side&&!early?'<div class="guide-side '+(switching?'switch':'')+'" id="pgGuideSide">'+(switching?'SWITCH · ':'')+esc(q.side.toUpperCase())+' SIDE</div>':'')+
+      (!early&&det?'<div class="det">'+esc(det)+'</div>':'')+
+      (!early&&q.grouped?'<div class="steps">'+(q.steps||[]).map(st=>esc(stepText(st))+' '+stepGuide(st)).join('<br>')+'</div>':'')+
+      (!early&&q.scheme?'<div class="det">Reps: '+esc(q.scheme.join(' – '))+'</div>':'')+
+      '<div class="clock" id="pgGuideClock">'+(paused?'II':clock)+'</div><div class="guide-clocklabel">'+(paused?'PAUSED':p.remaining==null?'ELAPSED':early?'REST UNTIL NEXT INTERVAL':'REMAINING')+'</div>'+
+      (!early&&q.counter?'<div class="counter"><button data-pa="guideCounter" data-pv="-1">−</button><div><b>'+run.counter+'</b><div class="small">rounds'+(q.roundGoal?' / '+q.roundGoal:'')+'</div></div><button data-pa="guideCounter" data-pv="1">+</button></div>':'')+
+      (!early&&set&&q.kind==='work'?'<div class="guide-setinput">'+(!set.time?'<label>Actual reps<input inputmode="numeric" id="pgGuideReps" value="'+esc(set.reps)+'"></label>':'')+'<label>Weight ('+esc(set.unit||UNIT())+')<input inputmode="decimal" id="pgGuideLoad" value="'+esc(set.load)+'" placeholder="'+esc(set.plan||'Optional')+'"></label></div>':'')+
+      (!early&&q.notes&&q.notes.length?'<div class="guide-notes">'+q.notes.map(n=>esc(n)).join(' · ')+'</div>':'')+
+      '<div class="next">Next: '+esc(guideNext(g))+'</div></div>'+guideGrid(z,q.cell>=0?active:-1)+
+      '<div class="ctl">'+(paused?'<button class="main" data-pa="guidePause">Resume</button>':confirm?'<button class="main" data-pa="guideComplete">Press when complete</button>':q.kind==='rest'&&q.dur==null?'<button class="main" data-pa="guideComplete">Ready</button>':'')+
+      (!paused&&q.kind==='rest'&&q.dur!=null&&!early&&!q.fixed?'<button data-pa="guideSkip">Skip rest</button>':'')+
+      (!paused&&q.kind==='work'&&!early?'<button data-pa="guideSkip">Skip</button>':'')+
+      (!paused?'<button data-pa="guideMenu" aria-label="Workout options">'+ic('menu',20)+'</button>':'')+'</div></div>';
+  }
+  function guideDraw(){const o=OV.find(x=>x.guided);if(o)o.redraw();}
+  function guideBind(o){
+    const lg=guideEntry(),g=ACT&&ACT.guide;if(!lg||!g||!g.run||g.mode!=='work')return;
+    const q=g.run.plan.segments[g.run.step],set=q&&q.set!=null&&lg.sets&&lg.sets[q.set];
+    if(set){const reps=o.box.querySelector('#pgGuideReps'),load=o.box.querySelector('#pgGuideLoad');
+      if(reps)reps.oninput=()=>{set.reps=reps.value.slice(0,12);saveAct();};
+      if(load)load.oninput=()=>{set.load=load.value.slice(0,20);saveAct();};}
+    const cur=o.box.querySelector('.guide-cell.current');if(cur){const scroll=o.box.querySelector('.guide-gridscroll');if(scroll){const r=cur.getBoundingClientRect(),b=scroll.getBoundingClientRect();if(r.bottom>b.bottom||r.top<b.top)scroll.scrollTop+=r.top-b.top-24;}}
+  }
+  function openGuided(){
+    guideTick();stopRest();
+    openOv({full:true,act:true,live:false,guided:true,render:guidedView,after:guideBind,onClose:()=>{wake(false);const w=W();if(w)w.render();}});
+    if(ACT.guide.mode==='work')wake(true);
+  }
+  setInterval(()=>{
+    if(!ACT||!ACT.guide||!window.WAGGuide)return;
+    const changed=guideTick(),o=OV.find(x=>x.guided);if(!o)return;
+    if(changed){o.redraw();try{if(navigator.vibrate&&document.visibilityState==='visible')navigator.vibrate(55);}catch(e){}return;}
+    const g=ACT.guide,clock=o.box.querySelector('#pgGuideClock'),total=o.box.querySelector('#pgGuideTotal');
+    if(total)total.textContent=mmss(guideElapsed()/1000);
+    if(g.mode==='work'&&g.run){const p=WAGGuide.position(g.run,Date.now());
+      if(clock&&!p.done)clock.textContent=g.run.pausedAt!=null?'II':p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
+      const side=o.box.querySelector('#pgGuideSide');if(side&&side.classList.contains('switch')&&p.elapsed>=2200){side.classList.remove('switch');side.textContent=p.segment.side.toUpperCase()+' SIDE';}
+    }
+  },200);
+  A.guidePause=()=>{guideTick();guidePause();guideDraw();};
+  A.guideComplete=()=>{if(guideTick()){guideDraw();return;}if(ACT&&ACT.guide&&ACT.guide.mode==='work'){guideAdvance('complete');guideDraw();}};
+  A.guideSkip=async()=>{
+    if(guideTick()){guideDraw();return;}const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;
+    const q=g.run.plan.segments[g.run.step];if(!q)return;
+    if(q.kind==='rest'||q.kind==='prep'){guideAdvance('skip');guideDraw();return;}
+    const run=g.run,stamp=run.step,wasPaused=run.pausedAt!=null;
+    if(!wasPaused)guidePause();
+    const r=await ask({title:'Skip this movement?',body:'It will be recorded as skipped, not completed.',buttons:[{label:'Keep going',v:'no',cls:'gray'},{label:'Skip',v:'yes'}]});
+    if(!ACT||ACT.guide!==g||g.run!==run||run.step!==stamp)return;
+    if(run.pausedAt!=null)guidePause();
+    if(r&&r.v==='yes')guideAdvance('skip');else if(wasPaused)guidePause();guideDraw();
+  };
+  A.guideCounter=v=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='work'||g.run.pausedAt!=null)return;g.run.counter=Math.max(0,g.run.counter+(+v||0));saveAct();guideDraw();};
+  A.guideBonus=()=>{guideBonus();wake(true);guideDraw();};
+  A.guideContinue=()=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='choice')return;guideFinishBlock(Date.now());guideDraw();};
+  A.guideMenu=()=>menu(ACT?ACT.name:'',[{label:'Workout notes',a:'guideNotes'},ACT&&ACT.guide.mode==='work'?{label:'End this block early',a:'guideEnd'}:null,{label:'Finish workout now',a:'actFinish'},{label:'Discard workout',a:'guideDiscard',danger:true}]);
+  A.guideNotes=async()=>{const g=ACT&&ACT.guide,was=g&&g.run&&g.run.pausedAt!=null;if(g&&g.mode==='work'&&!was)guidePause();await A.actNotes();if(ACT&&ACT.guide===g&&g.mode==='work'&&!was&&g.run.pausedAt!=null)guidePause();guideDraw();};
+  A.guideDiscard=async()=>{const g=ACT&&ACT.guide,was=g&&g.run&&g.run.pausedAt!=null;if(g&&g.mode==='work'&&!was)guidePause();await A.actDiscard();if(ACT&&ACT.guide===g&&g.mode==='work'&&!was&&g.run.pausedAt!=null)guidePause();guideDraw();};
+  A.guideEnd=async()=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;const was=g.run.pausedAt!=null;if(!was)guidePause();const r=await ask({title:'End this block?',body:'Completed steps are kept. Remaining steps are not marked done.',buttons:[{label:'Keep going',v:'no',cls:'gray'},{label:'End block',v:'yes'}]});if(!ACT||ACT.guide!==g)return;if(g.run.pausedAt!=null&&!was)guidePause();if(r&&r.v==='yes'){if(g.run.pausedAt!=null)guidePause();guideFinishBlock(Date.now(),true);}guideDraw();};
+
   function vActive() {
     if (!ACT) return '<div class="empty">No workout running.</div>';
     const cards = allCards(ACT.snap), done = cards.filter(x => (ACT.log[x.key] || {}).status).length;
@@ -1079,27 +1455,31 @@
   A.actNotes = async () => { const r = await ask({ title: 'Workout notes', input: { area: true, value: ACT.notes || '' }, buttons: [{ label: 'Save', v: 'ok' }] }); if (r) { ACT.notes = r.text; saveAct(); } };
   A.actDiscard = async () => {
     const r = await ask({ title: 'Discard this workout?', body: 'Nothing will be saved.', buttons: [{ label: 'Keep going', v: 'no', cls: 'gray' }, { label: 'Discard', v: 'yes', cls: 'danger' }] });
-    if (r && r.v === 'yes') { ACT = null; LS.del('active'); stopRest(); closeOv(OV.find(o => o.act)); }
+    if (r && r.v === 'yes') { ACT = null; LS.del('active'); stopRest(); wake(false); closeOv(OV.find(o => o.act)); }
   };
   // Finish: save the log (details shown on the feed card), then post it like any logged workout so it counts toward the week.
   A.actFinish = async () => {
     const cards = allCards(ACT.snap), open = cards.filter(x => !(ACT.log[x.key] || {}).status);
-    const mins = Math.max(1, Math.min(600, Math.round((Date.now() - ACT.startAt) / 60000)));
+    const finishing=ACT,g=ACT.guide,resume=!!(g&&g.mode==='work'&&g.run.pausedAt==null);
+    if(resume)guidePause();
+    const mins = Math.max(1, Math.min(600, Math.round((g?guideElapsed():Date.now()-ACT.startAt) / 60000)));
     const r = await ask({
       title: 'Finish workout?',
       body: `${mins} min · ${cards.length - open.length} of ${cards.length} cards marked${open.length ? `. ${open.length} not marked will be saved as not done.` : '.'}<br>How hard was it?`,
       input: { area: true, ph: 'Notes (optional)', value: ACT.notes || '', focus: false },
       buttons: [{ label: 'Easy', v: 'Easy', cls: 'gray' }, { label: 'Moderate', v: 'Moderate', cls: 'gray' }, { label: 'Hard', v: 'Hard' }]
     });
-    if (!r) return;
+    if(!r){if(ACT===finishing&&resume)guidePause();guideDraw();return;}
+    if(ACT!==finishing)return;
+    if(g&&g.mode!=='done'&&guideEntry()){const lg=guideEntry();guideResult(lg,guideBlock().c,g);if(!lg.status&&lg.guided&&lg.guided.done.length)lg.status=g.mode==='choice'&&!lg.guided.missed.length&&lg.guided.done.length===lg.guided.cells?'done':'partial';}
     ACT.notes = r.text;
     const summary = cards.map(({ c, key }) => { const lg = ACT.log[key] || {}; return { t: cardTitle(c), r: lg.status === 'skipped' ? 'Skipped' + (lg.note ? ' (' + lg.note + ')' : '') : (logLine({ sets: lg.sets, result: lg.result }) || (lg.status === 'done' ? cardSummary(c) : 'Not done')) }; });
     const row = {
       id: ACT.id, date: ACT.date, sessionId: ACT.sessionId || '', key: ACT.key || '', name: ACT.name, status: 'done',
       start: new Date(ACT.startAt).toISOString(), end: new Date().toISOString(), notes: ACT.notes, effort: r.v, minutes: mins, summary,
-      log: { cards: cards.map(({ c, key, phase }) => { const lg = ACT.log[key] || {}; return { key, phase, title: cardTitle(c), format: c.format, status: lg.status || '', note: lg.note || '', sets: lg.sets || null, result: lg.result || null }; }) }
+      log: { cards: cards.map(({ c, key, phase }) => { const lg = ACT.log[key] || {}; return { key, phase, title: cardTitle(c), format: c.format, status: lg.status || '', note: lg.note || '', sets: lg.sets || null, result: lg.result || null, guided: lg.guided || null }; }) }
     };
-    const a = ACT; ACT = null; LS.del('active'); stopRest();
+    const a = ACT; ACT = null; LS.del('active'); stopRest(); wake(false);
     if (a.sessionId) (HIST[a.sessionId] = HIST[a.sessionId] || []).unshift({ id: a.id, pid: ME, name: W().myName(), date: a.date, minutes: mins, effort: r.v, notes: a.notes, lines: summary });
     OV.slice().forEach(o => closeOv(o));
     toast('Saving your workout…');
@@ -1117,10 +1497,10 @@
   function initSets(c, lg) {
     if (lg.sets) return lg.sets;
     const st = c.steps[0]; let prev = 0;
-    const plan = st.sets.length ? st.sets : [{ kind: 'work', reps: st.reps || '', load: st.load || null }];
+    const plan = st.sets && st.sets.length ? st.sets : [{ kind: 'work', reps: st.reps || '', amount: st.amount || null, load: st.load || null }];
     lg.sets = plan.map(s => {
       const ln = loadNum(s.load, st.name, prev); if (typeof ln === 'number') prev = ln;
-      return { kind: s.kind, reps: s.amount ? '' : String(s.reps || '').replace(/\+$/, ''), amrap: /\+$/.test(s.reps || ''), time: s.amount ? mmss(s.amount.sec) : '', load: ln === '' ? '' : ln, unit: loadUnit(s.load), plan: s.load && !/^(abs)$/.test(s.load.kind) ? s.load.raw : '', rest: s.rest, drops: s.drops, done: false, rpe: s.rpe, rir: s.rir, cluster: s.cluster };
+      return { kind: s.kind, reps: s.amount ? '' : String(s.reps || '').replace(/\+$/, ''), amrap: /\+$/.test(s.reps || ''), time: s.amount && s.amount.sec!=null ? mmss(s.amount.sec) : '', load: ln === '' ? '' : ln, unit: loadUnit(s.load), plan: s.load && !/^(abs)$/.test(s.load.kind) ? s.load.raw : '', rest: s.rest, drops: s.drops, done: false, rpe: s.rpe, rir: s.rir, cluster: s.cluster };
     });
     return lg.sets;
   }
@@ -1139,7 +1519,7 @@
         const lt = lastTime(st.name);
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t ell">${esc(st.name)}</div><span style="width:40px"></span></div>
         <div class="fbody">
-          <h1 style="margin:4px 0 4px;font-size:30px;letter-spacing:-.02em">${esc(st.name)}</h1>
+          <h1 style="margin:4px 0 4px;font-size:30px;letter-spacing:-.02em">${esc(st.name)} ${stepGuide(st)}</h1>
           <div class="muted">${esc(cardSummary(c))}</div>
           ${[st.tempo || c.tempo ? 'Tempo ' + (st.tempo || c.tempo) : '', st.technique ? st.technique : '', c.intraRest ? `Rest ${c.intraRest}s inside each cluster` : '', st.alts ? 'Options: ' + st.alts.join(' → ') : ''].filter(Boolean).map(t => `<div class="hint">${esc(t)}</div>`).join('')}
           ${(c.notes || []).concat(st.notes || []).map(n => `<div class="hint" style="color:var(--text)">${esc(n)}</div>`).join('')}
@@ -1181,7 +1561,7 @@
       full: true,
       render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t">${FMT[c.format]}</div><span style="width:40px"></span></div>
         <div class="fbody"><h1 style="margin:4px 0;font-size:28px;letter-spacing:-.02em">${esc(c.title)}</h1><div class="muted">${esc(cardSummary(c))}</div>
-        <div class="card">${c.steps.map((st, i) => `<div class="list-item" style="padding:10px 0"><div class="grow"><b>${esc(stepText(st))}</b>${st.alts ? `<div class="small muted">Options: ${esc(st.alts.join(' → '))}</div>` : ''}${st.parts ? `<div class="small muted">${esc(st.parts.map(p => stepText(p)).join(', '))}</div>` : ''}${(st.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</div>${stepTimerButton('roundStepTimer', i, st.amount?.sec)}</div>`).join('')}</div>
+        <div class="card">${c.steps.map((st, i) => `<div class="list-item" style="padding:10px 0"><div class="grow"><b>${esc(stepText(st))}</b> ${stepGuide(st)}${st.alts ? `<div class="small muted">Options: ${esc(st.alts.join(' → '))}</div>` : ''}${st.parts ? `<div class="small muted">${esc(st.parts.map(p => stepText(p)).join(', '))}</div>` : ''}${(st.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</div>${stepTimerButton('roundStepTimer', i, st.amount?.sec)}</div>`).join('')}</div>
         ${(c.notes || []).map(x => `<div class="hint" style="color:var(--text)">${esc(x)}</div>`).join('')}
         <div class="sec">Rounds</div>${lg.rounds.map((d, i) => `<div class="setrow ${d ? 'done' : ''}" style="grid-template-columns:1fr 48px"><b>Round ${i + 1} of ${n}</b><button class="setchk" data-pa="roundDone" data-pv="${i}">${ic('check', 22, 3)}</button></div>`).join('')}
         </div><div class="fbottom"><button class="btn block" data-pa="execDone">Done</button></div>`,
@@ -1356,7 +1736,7 @@
       else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
     } catch (e) {}
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && OV.some(o => o.timerK || (o.stepTimer && o.st.end != null && remainingMs(o.st) > 0))) wake(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && OV.some(o => (o.guided && ACT && ACT.guide && ACT.guide.mode==='work') || o.timerK || (o.stepTimer && o.st.end != null && remainingMs(o.st) > 0))) wake(true); });
   function timerView(k) {
     const c = cardAt(k), lg = logOf(k), segs = buildSegs(c);
     let tick = 0, lastI = -1;
@@ -1366,7 +1746,7 @@
         const run = lg.run;
         if (!run) return `<div class="timer idle"><div class="tb"><button data-pa="closeOv">${ic('close')}</button><span class="lab">${FMT[c.format]}</span><span style="width:42px"></span></div>
           <div class="mid"><div class="ex">${esc(c.title)}</div><div class="det">${esc(cardSummary(c))}</div>
-          <div class="steps" style="margin-top:18px">${c.steps.map(s => esc(stepText(s)) + (s.slot ? ` <span class="dim">(${s.slot})</span>` : '')).join('<br>')}</div>
+          <div class="steps" style="margin-top:18px">${c.steps.map(s => esc(stepText(s)) + ' ' + stepGuide(s) + (s.slot ? ` <span class="dim">(${s.slot})</span>` : '')).join('<br>')}</div>
           ${(c.notes || []).map(n => `<div class="small muted" style="margin-top:10px">${esc(n)}</div>`).join('')}</div>
           <div class="small muted" style="text-align:center;margin-bottom:12px">The screen stays on while the timer runs. If the phone locks, the timer keeps the right time when you come back.</div>
           <div class="ctl"><button data-pa="tManual">Enter result</button><button class="main" data-pa="tStart">${ic('play', 20)} Start</button></div></div>`;
@@ -1380,8 +1760,8 @@
         const det = s.kind === 'work' && !showSteps && s.steps[0] ? [s.steps[0].complex ? s.steps[0].parts.map(x => stepText(x, false)).join(' · ') : (s.steps[0].amount ? s.steps[0].amount.raw : s.steps[0].reps ? s.steps[0].reps + (s.steps[0].side ? '/side' : '') + ' reps' : ''), s.steps[0].load ? loadText(s.steps[0].load, s.steps[0].name) : '', s.target].filter(Boolean).join(' · ') : s.target || '';
         const clock = s.dur != null ? mmss(Math.ceil(p.rem / 1000)) : mmss(p.el / 1000);
         return `<div class="timer ${s.kind}"><div class="tb"><button data-pa="closeOv" aria-label="Close">${ic('close')}</button><span class="lab">${esc(s.label)}</span><button data-pa="tPause" aria-label="Pause">${ic(run.paused ? 'play' : 'pause')}</button></div>
-          <div class="mid">${main ? `<div class="ex">${esc(main)}</div>` : ''}${det ? `<div class="det">${esc(det)}</div>` : ''}
-            ${showSteps && s.kind === 'work' ? `<div class="steps">${s.steps.map(x => esc(stepText(x))).join('<br>')}</div>${c.format === 'ladder' ? `<div class="det" style="margin-top:6px">Reps: ${c.scheme.join(' – ')}</div>` : ''}` : ''}
+          <div class="mid">${main ? `<div class="ex">${esc(main)} ${s.kind === 'work' && !showSteps && s.steps[0] ? stepGuide(s.steps[0]) : ''}</div>` : ''}${det ? `<div class="det">${esc(det)}</div>` : ''}
+            ${showSteps && s.kind === 'work' ? `<div class="steps">${s.steps.map(x => esc(stepText(x))+' '+stepGuide(x)).join('<br>')}</div>${c.format === 'ladder' ? `<div class="det" style="margin-top:6px">Reps: ${c.scheme.join(' – ')}</div>` : ''}` : ''}
             <div class="clock" id="pgTclock">${run.paused ? 'II' : clock}</div>
             ${s.cap ? `<div class="det">cap ${mmss(s.cap)}</div>` : ''}
             ${s.counter ? `<div class="counter"><button data-pa="tRound" data-pv="-1">−</button><div><b>${lg.rc || 0}</b><div class="small" style="opacity:.7">rounds</div></div><button data-pa="tRound" data-pv="1">+</button></div>` : ''}
@@ -1493,10 +1873,23 @@
     }).join('');
   }
   A.sesOpenFeed = id => A.sesOpen(id);
+  let replayBusy=false;
+  async function openFeedSession(id) {
+    if(!FL().sessions&&!FL().program){toast('Training is not available for your account.');return;}
+    if(ACT){toast('Finish or discard your current workout first.');W().closeSheets();openActive();return;}
+    if(replayBusy)return;
+    replayBusy=true;
+    try {
+      if(!sesById(id)) await load();
+      if(ACT){W().closeSheets();openActive();return;}
+      if(!sesById(id)){toast('This workout is no longer available.');return;}
+      W().closeSheets();A.sesOpen(id);
+    } finally {replayBusy=false;}
+  }
 
   window.WAGProg = {
     init() { if (!LOADED) load(); },
-    open: openProgram, openSessions, startPicker, meBoxes, feedCard,
+    open: openProgram, openSessions, startPicker, meBoxes, feedCard, openFeedSession,
     active: () => !!ACT
   };
 })();
