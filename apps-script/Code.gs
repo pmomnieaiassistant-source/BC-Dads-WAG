@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.29';
+var V7_VERSION = '10.30';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -903,6 +903,7 @@ function syncWhoop_(ctx, fullForAll) {
                  (str_(old.strain) !== strain || str_(old.duration_minutes) !== dur || isoOf_(old.workout_date, ctx.tz) !== date ||
                   str_(old.avg_hr) !== row.avg_hr || str_(old.zones) !== row.zones || str_(old.kilojoules) !== row.kilojoules)) {
         row.note = old.note || ''; row.edited_at = old.edited_at || ''; row.created_at = old.created_at || row.created_at;
+        row.merged_into = old.merged_into || ''; row.link_to = old.link_to || '';
         updateRow_(TAB.WORKOUTS, old._row, row);
         changed++;
       }
@@ -2442,6 +2443,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
   Object.keys(appBy).forEach(function(k) { loggedBy[k] = appBy[k].slice(); });
   Object.keys(stravaBy).forEach(function(k) { stravaBy[k].forEach(function(sw) { if (!stravaInto[sw.workout_id]) (loggedBy[k] = loggedBy[k] || []).push(sw); }); });
   var mergedInto = {}, withWhoop = {};
+  forcedSec.forEach(function(sec){var p=dupOf[sec.workout_id];if(str_(sec.source).toLowerCase()==='whoop' && str_(p.source).toLowerCase()!=='whoop' && !withWhoop[p.workout_id]){withWhoop[p.workout_id]=sec;mergedInto[sec.workout_id]=p;}});
   Object.keys(loggedBy).forEach(function(k) {
     // Every logged/WHOOP pairing for the day, scored by how close the lengths are; the closest pairs are matched first.
     var pairs = [];
@@ -2950,12 +2952,20 @@ function namesJoin_(ctx, pids) {
 // Each has t = when it happened as far as the app can tell (WHOOP start time, or when the log was posted).
 function countedWorkouts_(ctx) {
   if (ctx._counted) return ctx._counted;
-  var byKey = {};
+  var byKey = {}, byId = {}, folded = {};
+  ctx.workouts.forEach(function(w){byId[w.workout_id]=w;});
+  ctx.workouts.forEach(function(w){
+    if (str_(w.source).toLowerCase() !== 'whoop' || !str_(w.merged_into) || !isCompliant_(w,ctx.minTime,ctx.minEffort)) return;
+    var p=byId[w.merged_into];
+    if (!p || !p._ok || p._date!==w._date || p.participant_id!==w.participant_id || str_(p.source).toLowerCase()==='whoop') return;
+    var old=folded[p.workout_id];
+    if (!old || num_(w.strain,0)>num_(old.strain,0)) folded[p.workout_id]=w;
+  });
   ctx.workouts.forEach(function(w) {
     if (!w._ok || !w._date || !ctx.byPid[w.participant_id]) return;
     var k = w.participant_id + '|' + w._date;
     if (!byKey[k]) byKey[k] = [];
-    byKey[k].push(w);
+    byKey[k].push(folded[w.workout_id] || w);
   });
   var out = {};
   Object.keys(byKey).forEach(function(k) {

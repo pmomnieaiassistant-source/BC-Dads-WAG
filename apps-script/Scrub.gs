@@ -27,9 +27,11 @@ var SCRUB_SYSTEM =
   'For each cluster decide which rows are the very same workout session and should be merged into one.\n\n' +
   'Rules:\n' +
   '- Merge only when it is clearly one session: similar start time (allow for a late-night workout landing on the next day in UTC), similar length, and a compatible kind of activity. A Peloton ride and a cycling or ride row are the same thing; "Strength", "Weightlifting" and "Functional Fitness" can be the same; a walk and a run are not.\n' +
+  '- For app entries, submitted_at is the time the human saved the entry, not a workout start. When submitted within 10 minutes after a WHOOP end, with comparable duration (at least 75% overlap in lengths) and no incompatible activity or competing candidate, this is strong evidence of a duplicate, even when WHOOP says generic activity. Do not treat a backdated submission or guessed time as an actual start. Consider other nearby sessions and explicit no-merge choices.\n' +
   '- Two real, separate sessions on the same day (a morning run and an evening lift) must NOT be merged, even from different sources.\n' +
   '- An "sms" row only says he worked out that day. Merge it into a real workout of the same day when there is one; otherwise leave it alone.\n' +
   '- Rows with different dates may still be the same session only if the start times show it (for example 11:40 pm and 12:30 am, or an app log entered a day late for a workout WHOOP recorded).\n' +
+  '- Never merge a row marked do_not_merge. Distinct sessions from the same wearable are separate unless there is clear evidence of a duplicate.\n' +
   '- primary_id is the row to keep: prefer the "app" row (a human wrote it), then "whoop", then "strava", then "sms". duplicate_ids are the rows folded into it.\n' +
   '- confidence "high" only when you would bet on it. Use "medium" or "low" when unsure; those are never applied.\n' +
   '- If nothing in a cluster should be merged, return no groups for it. Keep each reason to one short sentence.';
@@ -100,7 +102,7 @@ function scrubClusters_(ctx, days) {
       if (c.length === 2) {
         var x = c[0], y = c[1], sameDay = x._date === y._date, dx = parseFloat(x.duration_minutes), dy = parseFloat(y.duration_minutes);
         var ratio = !isNaN(dx) && !isNaN(dy) && dx > 0 && dy > 0 ? Math.min(dx, dy) / Math.max(dx, dy) : 0;
-        if (sameDay && kinds.length === 2 && ratio >= 0.6) return;                     // the normal rules pair these already
+        if (sameDay && kinds.length === 2 && ratio >= 0.6 && !((str_(x.source)==='app' && str_(y.source)==='whoop') || (str_(y.source)==='app' && str_(x.source)==='whoop'))) return;                     // the normal rules pair these already
         if (sameDay && (str_(x.source) === 'sms' || str_(y.source) === 'sms')) return; // a text under a real workout is hidden by the rules
       }
       c.sort(function(p, q) { return String(p.workout_start || p.created_at).localeCompare(String(q.workout_start || q.created_at)); });
@@ -111,9 +113,65 @@ function scrubClusters_(ctx, days) {
   return out;
 }
 
+
+// Only unambiguous app/WHOOP pairs qualify for the deterministic timestamp rule.
+// Generic WHOOP labels are not evidence of a different activity.
+function scrubSportFamily_(v) {
+  var x = str_(v).toLowerCase();
+  if (/^(?:activity|workout|other|unknown|exercise)?$/.test(x)) return 'generic';
+  if (/strength|weightlift|weight training|functional fitness|kettlebell|powerlift|resistance/.test(x)) return 'strength';
+  if (/cycl|bik|spinning/.test(x)) return 'cycling';
+  if (/run|jog/.test(x)) return 'running';
+  if (/walk|hiking|hike/.test(x)) return 'walking';
+  if (/swim/.test(x)) return 'swimming';
+  if (/row|erg/.test(x)) return 'rowing';
+  if (/yoga|pilates|stretch|mobility/.test(x)) return 'mobility';
+  return x;
+}
+function scrubTimestampPair_(a, w, tz) {
+  if (str_(a.source).toLowerCase() !== 'app' || str_(w.source).toLowerCase() !== 'whoop' ||
+      a.participant_id !== w.participant_id || !a._date || a._date !== w._date ||
+      str_(a.merged_into) || str_(w.merged_into) || str_(a.link_to) === 'none' || str_(w.link_to) === 'none' ||
+      (str_(a.link_to) && str_(a.link_to) !== w.workout_id) ||
+      str_(a.entered_by) || str_(a.edited_at)) return null;
+  var t = Date.parse(str_(a.created_at)), en = Date.parse(str_(w.workout_end)), st = Date.parse(str_(w.workout_start));
+  if (isNaN(t) || isNaN(en) || isNaN(st) || en <= st || isoOf_(new Date(t), tz) !== a._date) return null;
+  var lag = (t - en) / 60000, ad = parseFloat(a.duration_minutes), wd = parseFloat(w.duration_minutes);
+  if (lag < 0 || lag > 10 || !(ad > 0 && wd > 0) || Math.min(ad, wd) / Math.max(ad, wd) < 0.75) return null;
+  var af = scrubSportFamily_(a.activity), wf = scrubSportFamily_(w.activity);
+  if (af !== 'generic' && wf !== 'generic' && af !== wf) return null;
+  // An explicit start time is stronger than a submission-time inference.
+  var ast = Date.parse(str_(a.workout_start));
+  if (!isNaN(ast) && Math.abs(ast - st) > 15 * 60000) return null;
+  return { app: a, whoop: w, lag: lag };
+}
+function scrubTimestampPairs_(ctx, days, undone) {
+  var cutoff = dayNum_(addDays_(ctx.today, -days)), buckets = {}, out = [];
+  ctx.workouts.forEach(function(w) {
+    if (!w._date || dayNum_(w._date) < cutoff || !ctx.byPid[w.participant_id] || !ctx.byPid[w.participant_id].active || str_(w.merged_into)) return;
+    var k = w.participant_id + '|' + w._date;
+    (buckets[k] = buckets[k] || []).push(w);
+  });
+  Object.keys(buckets).forEach(function(k) {
+    var rows = buckets[k], apps = rows.filter(function(w){return str_(w.source).toLowerCase()==='app';}),
+        whoops = rows.filter(function(w){return str_(w.source).toLowerCase()==='whoop';});
+    // Conservative: multiple manual or wearable entries that day require review rather than guessing.
+    if (apps.length !== 1 || whoops.length !== 1 || rows.some(function(w){return str_(w.source).toLowerCase()==='strava';})) return;
+    var a = apps[0], w = whoops[0];
+    if (undone[a.workout_id] || undone[w.workout_id] || !a._ok) return;
+    var hit = scrubTimestampPair_(a,w,ctx.tz);
+    if (hit) out.push(hit);
+  });
+  return out;
+}
+
 function scrubRowJson_(ctx, w) {
   var st = scrubStart_(w, ctx.tz);
   var o = { id: w.workout_id, source: str_(w.source), date: w._date, start: st === null ? '' : scrubLocal_(st, ctx.tz), minutes: w.duration_minutes === '' ? null : Math.round(num_(w.duration_minutes, 0)), activity: str_(w.activity) };
+  var end = Date.parse(str_(w.workout_end)), submitted = Date.parse(str_(w.created_at));
+  if (!isNaN(end)) o.end = scrubLocal_(end, ctx.tz);
+  if (str_(w.source).toLowerCase() === 'app' && !isNaN(submitted)) o.submitted_at = scrubLocal_(submitted, ctx.tz);
+  if (str_(w.link_to) === 'none') o.do_not_merge = true;
   if (w.strain !== '' && w.strain !== undefined) o.strain = num_(w.strain, 0);
   if (str_(w.title)) o.title = str_(w.title);
   if (str_(w.device)) o.device = str_(w.device);
@@ -159,15 +217,30 @@ function scrubRun_(ctx) {
       if (str_(l.fingerprint)) seen[l.fingerprint] = true;
       if (str_(l.status) === 'undone') str_(l.duplicate_ids).split(',').forEach(function(id) { if (id) undone[id] = true; });
     });
-    var todo = [];
+    var now = nowIso_(), logRows = [], matched = {}, todo = [];
+    // Deterministic high-confidence cases use the same audit/undo path, respecting suggest/off mode.
+    scrubTimestampPairs_(ctx, days, undone).forEach(function(p) {
+      var fp = 'timestamp-v1:' + scrubHash_([p.app.workout_id,p.whoop.workout_id,p.app.created_at,p.whoop.workout_end,p.app.duration_minutes,p.whoop.duration_minutes].join('|'));
+      if (seen[fp]) return;
+      var action = mode === 'apply' ? 'merged' : 'suggested';
+      if (action === 'merged') { p.whoop.merged_into=p.app.workout_id; updateRow_(TAB.WORKOUTS,p.whoop._row,p.whoop); res.merged++; }
+      else res.suggested++;
+      matched[p.app.workout_id]=true; matched[p.whoop.workout_id]=true;
+      res.asked++;
+      logRows.push({log_id:'sc_'+shortId_(),created_at:now,participant_id:p.app.participant_id,status:action,primary_id:p.app.workout_id,duplicate_ids:p.whoop.workout_id,confidence:'high',reason:'Manual entry saved '+Math.round(p.lag*10)/10+' min after WHOOP ended; similar duration, compatible activity, unique same-day pair.',fingerprint:fp});
+    });
+    if (logRows.length) { appendRows_(TAB.SCRUB,logRows); logRun_('scrub_timestamp',res.merged,'matched='+res.asked+'; merged='+res.merged+'; suggested='+res.suggested); logRows=[]; }
     scrubClusters_(ctx, days).forEach(function(c) {
-      c.fp = scrubHash_(c.rows.map(function(w) { return [w.workout_id, w.duration_minutes, w._date, w.workout_start].join('~'); }).join('|'));
+      if (c.rows.some(function(w){return matched[w.workout_id];})) return;
+      // Revisit prior uncertain app/WHOOP decisions once with the new timestamps.
+      var timed = c.rows.some(function(w){return str_(w.source)==='app';}) && c.rows.some(function(w){return str_(w.source)==='whoop';});
+      c.fp = (timed?'timing-v2:':'') + scrubHash_(c.rows.map(function(w) { return [w.workout_id,w.duration_minutes,w._date,w.workout_start].concat(timed?[w.workout_end,w.created_at,w.activity,w.link_to]:[]).join('~'); }).join('|'));
       if (!seen[c.fp] && todo.length < SCRUB_MAX_CLUSTERS) todo.push(c);
     });
     if (!todo.length) return res;
-    res.asked = todo.length;
+    res.asked += todo.length;
     var ans = scrubAsk_(key, model, todo, ctx);
-    var now = nowIso_(), logRows = [], byId = {};
+    var byId = {};
     ctx.workouts.forEach(function(w) { byId[w.workout_id] = w; });
     if (!ans.ok) { res.error = ans.error; logRun_('scrub_error', 0, ans.error); return res; }
     var decided = {};
@@ -182,9 +255,9 @@ function scrubRun_(ctx) {
       group.sort(function(a, b) { return scrubRank_(a) - scrubRank_(b); });
       var primary = group[0], dupRows = group.slice(1);
       var protect = !primary._ok && dupRows.some(function(w) { return w._ok; });            // never take a counting workout away
-      var blocked = dupRows.some(function(w) { return undone[w.workout_id]; });
-      var action = g.confidence !== 'high' ? 'suggested' : protect ? 'skipped' : blocked ? 'skipped' : mode === 'apply' ? 'merged' : 'suggested';
-      var why = str_(g.reason) + (protect ? ' (not applied: the main row would not count by itself)' : blocked ? ' (not applied: you undid this before)' : g.confidence !== 'high' ? ' (' + g.confidence + ' confidence)' : '');
+      var blocked = group.some(function(w) { return undone[w.workout_id] || str_(w.link_to)==='none' || (str_(w.merged_into) && w !== primary); });
+      var action = blocked ? 'skipped' : g.confidence !== 'high' ? 'suggested' : protect ? 'skipped' : mode === 'apply' ? 'merged' : 'suggested';
+      var why = str_(g.reason) + (protect ? ' (not applied: the main row would not count by itself)' : blocked ? ' (not applied: prior undo, explicit opt-out, or existing match)' : g.confidence !== 'high' ? ' (' + g.confidence + ' confidence)' : '');
       if (action === 'merged') {
         dupRows.forEach(function(w) { w.merged_into = primary.workout_id; updateRow_(TAB.WORKOUTS, w._row, w); });
         res.merged++;
