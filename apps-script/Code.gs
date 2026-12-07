@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.28';
+var V7_VERSION = '10.29';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1174,6 +1174,7 @@ function handleApi_(req) {
   if (key) readPeople_().forEach(function(p) { if (p.key && p.key === key && p.active) me = p; });
   if (!me) return { ok: false, error: 'bad_key' };
   seenMark_(me);
+  launchModeMark_(me, req.homeScreen);
 
   var action = str_(req.action);
   var profilePid = str_(req.profile);
@@ -1551,6 +1552,7 @@ function buildUsage_(ctx) {
       days7: dayList.filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= d7; }).length,
       days30: dayList.filter(function(d) { return Date.parse(d + 'T12:00:00Z') >= d30; }).length,
       daysTotal: dayList.length, sessions: u.sessions || 0, trackedSince: str_(u.since),
+      homeScreenLast: str_(props['HOME_SCREEN_LAST_' + p.pid]), browserLast: str_(props['BROWSER_LAST_' + p.pid]),
       logs: { app: s.app, whoop: s.whoop, text: s.text }, lastText: s.lastText,
       open: { last: isNaN(seen) ? '' : new Date(seen).toISOString(), days7: inLast(openDays, d7), days30: inLast(openDays, d30), visits: (u.visits || []).slice().reverse() },
       did: { last: isNaN(lastAct) ? '' : new Date(lastAct).toISOString(), days7: inLast(actDays, d7), days30: inLast(actDays, d30), days: Object.keys(actDays).length }
@@ -1576,6 +1578,18 @@ function pushOwnerOf_(ctx, target) {
 // Last time each person had the app open (any call from their phone). One script property each, written at most once a minute.
 // Also keeps a small usage record per person (USAGE_<id>): the days they used the app and how many separate
 // sessions (a gap of 30+ minutes starts a new one). Counting started with v8.1.
+// Store each mode independently so browser visits never erase a confirmed standalone launch.
+// Legacy clients omit this field; do not infer a browser visit from missing data.
+function launchModeMark_(me, homeScreen) {
+  if (homeScreen !== true && homeScreen !== false) return;
+  try {
+    var key = (homeScreen ? 'HOME_SCREEN_LAST_' : 'BROWSER_LAST_') + me.pid;
+    var cache = CacheService.getScriptCache();
+    if (cache.get(key)) return;
+    PropertiesService.getScriptProperties().setProperty(key, new Date().toISOString());
+    cache.put(key, '1', 60);
+  } catch (e) { Logger.log('launchModeMark_: ' + e.message); }
+}
 function seenMark_(me) {
   try {
     var c = CacheService.getScriptCache();

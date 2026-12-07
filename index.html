@@ -455,6 +455,8 @@ h2.h{font-size:18px}
     var t = top();
     if (t && t.t === 'profile' && action !== 'profile') body.profile = t.pid;
     for (var k in (data || {})) body[k] = data[k];
+    // Send the actual launch mode with authenticated requests, not a stored install guess.
+    body.homeScreen = !!standalone();
     var photoCandidate = /^profilePhoto/.test(action) ? photoCacheCandidate() : null;
     if (/^profilePhoto/.test(action)) body.known = knownAvatars(photoCandidate);
     // Only actions that change something lock the screen. A plain refresh never blocks taps.
@@ -1211,6 +1213,8 @@ h2.h{font-size:18px}
     var used = n - cnt('never'), wk = rows.filter(function (r) { return r.days7 > 0; }).length;
     var h = '<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="stat"><span>Have used the app</span><b>' + used + ' of ' + n + '</b></div><div class="stat"><span>Used it this week</span><b>' + wk + '</b></div>' +
       '<div class="stat"><span>Never used it</span><b class="' + (cnt('never') ? 'neg' : '') + '">' + cnt('never') + '</b></div><div class="stat"><span>Back to texting</span><b style="color:' + (cnt('texting') ? 'var(--orange)' : 'inherit') + '">' + cnt('texting') + '</b></div></div>';
+    var nHome = rows.filter(function (r) { return !!r.homeScreenLast; }).length;
+    h += '<div class="stats" style="grid-template-columns:repeat(2,minmax(0,1fr))"><div class="stat"><span>Home screen confirmed</span><b>' + nHome + ' of ' + n + '</b></div><div class="stat"><span>Not yet confirmed</span><b>' + (n - nHome) + '</b></div></div>';
     var nEasy = rows.filter(function (r) { return r.easy; }).length;
     h += '<p class="sub" style="font-size:13px">On easy mode: <b>' + nEasy + ' of ' + n + '</b>' + (nEasy ? ' (' + rows.filter(function (r) { return r.easy; }).map(function (r) { return esc(r.name); }).join(', ') + ')' : '') + '</p>';
     var order = { texting: 0, never: 1, lapsed: 2, active: 3 };
@@ -1225,6 +1229,7 @@ h2.h{font-size:18px}
         if ((O.visits || []).length) lines.push('<span>Recent visits: ' + O.visits.slice(0, 6).map(function (v) { return esc(visitWhen(v)); }).join(' \u00b7 ') + '</span>');
         lines.push('First used ' + fmtDay(r.first));
       }
+      lines.push('<span><b style="color:var(--text)">Home screen</b> ' + (r.homeScreenLast ? 'Confirmed \u00b7 last seen ' + esc(visitWhen(r.homeScreenLast)) : 'Not yet confirmed') + (r.browserLast ? ' \u00b7 Browser last seen ' + esc(visitWhen(r.browserLast)) : '') + '</span>');
       lines.push('Workouts: ' + r.logs.app + ' in the app \u00b7 ' + r.logs.whoop + ' WHOOP \u00b7 ' + r.logs.text + ' texted' + (r.lastText ? ' (last text ' + esc(dayLabel(r.lastText)) + ')' : ''));
       if (r.status === 'texting') lines.push('<span style="color:var(--orange)">Used the app, but texted a workout after the last time he opened it.</span>');
       if (r.whoop === 'reconnect') lines.push('<span class="neg">WHOOP disconnected.</span>');
@@ -1232,7 +1237,7 @@ h2.h{font-size:18px}
         lines.map(function (l) { return '<span class="sub" style="font-size:13px">' + (l.indexOf('<span') === 0 ? l : esc(l)) + '</span>'; }).join('') +
         '<div class="row between" style="margin-top:4px"><span class="sub" style="font-size:13px">Easy mode</span><button class="pill' + (r.easy ? ' lime' : '') + '" data-a="admEasy" data-id="' + esc(r.pid) + '" aria-pressed="' + !!r.easy + '">' + (r.easy ? 'On' : 'Off') + '</button></div></article>';
     }).join('');
-    h += '<p class="sub" style="font-size:12px"><b>Opened</b> counts every time the app is opened or brought back up (a visit is a stretch of use with no 30 minute gap); the green and yellow dots next to names come from this too. <b>Did something</b> counts comments, reactions, posts, workouts logged in the app, bets and photos. Recent visit times started with this version.</p>';
+    h += '<p class="sub" style="font-size:12px"><b>Opened</b> counts every time the app is opened or brought back up (a visit is a stretch of use with no 30 minute gap); the green and yellow dots next to names come from this too. <b>Did something</b> counts comments, reactions, posts, workouts logged in the app, bets and photos. Recent visit times started when visit tracking was added. <b>Home screen confirmed</b> means the app has been opened in standalone mode at least once since home-screen tracking began. A browser visit or no standalone visit does not prove the app is uninstalled.</p>';
     return sheetWrap('Usage', h, '');
   }
   function feedbackInboxSheet() {
