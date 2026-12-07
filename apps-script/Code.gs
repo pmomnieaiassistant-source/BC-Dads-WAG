@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.32';
+var V7_VERSION = '10.33';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1315,15 +1315,68 @@ function apiLogWorkout_(me, req, ctx) {
   return minutes >= ctx.minTime ? 'Workout logged.' : 'Logged, but it needs ' + ctx.minTime + ' minutes to count.';
 }
 
+// Hard-delete only app-owned records. Independently imported activities survive and are detached.
+function deleteWorkoutRows_(name, rows) {
+  if (!rows.length) return;
+  var sh = tab_(name), seen = {};
+  rows.slice().sort(function(a,b) { return b._row - a._row; }).forEach(function(r) {
+    if (!seen[r._row]) { sh.deleteRow(r._row); seen[r._row] = true; }
+  });
+}
+
 function apiDeleteWorkout_(me, req, ctx) {
-  var id = str_(req.id);
-  var hit = null;
-  readTable_(TAB.WORKOUTS).forEach(function(w) { if (w.workout_id === id) hit = w; });
-  if (!hit || hit.participant_id !== me.pid || str_(hit.source) !== 'app') throw new Error('You can only delete workouts you logged in the app.');
-  if (weekOf_(isoOf_(hit.workout_date, ctx.tz), ctx.startIso) !== ctx.currentWeek) throw new Error('Past weeks are locked.');
-  hit.status = 'deleted';
-  updateRow_(TAB.WORKOUTS, hit._row, hit);
-  return 'Workout removed.';
+  var id = str_(req.id), progId = str_(req.progId), rows = readTable_(TAB.WORKOUTS), owner = '';
+  var programs = progRows_(), hit = null, admin = isAdmin_(me, ctx.settings);
+  if (!id && !progId) throw new Error('Missing workout.');
+  if (id) {
+    rows.forEach(function(w) { if (w.workout_id === id) hit = w; });
+    if (!hit) return 'Workout already removed.';
+    if (str_(hit.source).toLowerCase() !== 'app' || (hit.participant_id !== me.pid && !admin)) throw new Error('You can only delete app-logged workouts you own.');
+    owner = hit.participant_id; progId = str_(hit.prog_id);
+  } else {
+    // History can contain a guided workout whose feed post failed to save.
+    var p = programs.filter(function(r) { return r.tbl === 'Workouts' && r.id === progId && (r.owner === me.pid || admin); })[0];
+    if (p) owner = p.owner;
+    else {
+      var linked = rows.filter(function(w) { return str_(w.prog_id) === progId && str_(w.source).toLowerCase() === 'app' && (w.participant_id === me.pid || admin); })[0];
+      if (linked) owner = linked.participant_id;
+    }
+    if (!owner) return 'Workout already removed.';
+  }
+  var removing = rows.filter(function(w) {
+    return w.participant_id === owner && str_(w.source).toLowerCase() === 'app' &&
+      ((id && w.workout_id === id) || (progId && str_(w.prog_id) === progId));
+  });
+  var ids = Object.create(null);
+  removing.forEach(function(w) { ids[w.workout_id] = true; });
+
+  // Do not leave imported WHOOP/Strava data hidden or excluded from challenge credit.
+  rows.forEach(function(w) {
+    if (ids[w.workout_id]) return;
+    var changed = false;
+    if (ids[str_(w.merged_into)]) { w.merged_into = ''; changed = true; }
+    if (ids[str_(w.link_to)]) { w.link_to = ''; changed = true; }
+    if (changed) updateRow_(TAB.WORKOUTS, w._row, w);
+  });
+  var comments = readTable_(TAB.COMMENTS).filter(function(c) { return ids[str_(c.target_id)]; });
+  var commentIds = Object.create(null);
+  comments.forEach(function(c) { commentIds[c.comment_id] = true; });
+  var photos = readTable_(TAB.PHOTOS).filter(function(p) { return ids[str_(p.target_id)] || commentIds[str_(p.target_id)]; });
+  photos.forEach(function(p) {
+    try { DriveApp.getFileById(p.file_id).setTrashed(true); } catch(e) { Logger.log('workout photo trash: ' + e.message); }
+  });
+  deleteWorkoutRows_(TAB.PHOTOS, photos);
+  deleteWorkoutRows_(TAB.COMMENTS, comments);
+  deleteWorkoutRows_(TAB.REACTIONS, readTable_(TAB.REACTIONS).filter(function(r) { return ids[str_(r.target_id)] || commentIds[str_(r.target_id)]; }));
+  // A scrub entry referencing a missing row is no longer actionable.
+  deleteWorkoutRows_(TAB.SCRUB, readTable_(TAB.SCRUB).filter(function(r) {
+    return ids[str_(r.primary_id)] || str_(r.duplicate_ids).split(',').some(function(x) { return ids[x]; });
+  }));
+  if (progId) deleteWorkoutRows_(TAB.PROG, programs.filter(function(r) {
+    return r.tbl === 'Workouts' && r.owner === owner && r.id === progId;
+  }));
+  deleteWorkoutRows_(TAB.WORKOUTS, removing);
+  return 'Workout permanently removed.';
 }
 
 // Feedback from the Me tab: one row per message in the Feedback tab.
@@ -1382,11 +1435,12 @@ function apiHidePost_(me, req) {
   return '';
 }
 
-// Admin only: remove a post for everyone. Workouts are marked deleted; posts like recaps are flagged so they are not made again.
+// Admin only: remove a post for everyone. App workouts are hard-deleted; imported workouts and generated posts are suppressed.
 function apiAdminDelete_(me, req, ctx) {
   if (!isAdmin_(me, ctx.settings)) throw new Error('Only the admin can delete other posts.');
   var id = str_(req.id), hit = null;
   readTable_(TAB.WORKOUTS).forEach(function(w) { if (w.workout_id === id) hit = w; });
+  if (hit && str_(hit.source).toLowerCase() === 'app') return apiDeleteWorkout_(me, req, ctx);
   if (hit) { hit.status = 'deleted'; updateRow_(TAB.WORKOUTS, hit._row, hit); return 'Post deleted.'; }
   readTable_(TAB.EVENTS).forEach(function(e) { if (e.event_id === id) hit = e; });
   if (hit) { hit.deleted = '1'; updateRow_(TAB.EVENTS, hit._row, hit); return 'Post deleted.'; }
@@ -2541,7 +2595,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
         if (whoopHere || (src !== 'whoop' && src !== 'strava' && ww)) t.push('whoop');
         return t;
       })(),
-      canDelete: src === 'app' && mineThisWeek,
+      canDelete: src === 'app' && (w.participant_id === me.pid || adminMe),
       canEdit: mineThisWeek || adminMe ? (src === 'whoop' || src === 'strava' ? 'note' : (src === 'app' || adminMe ? 'full' : '')) : ''
     });
   });

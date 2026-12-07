@@ -529,6 +529,7 @@ h2.h{font-size:18px}
       return cid;
     },
     deleteComment: function (id) { queue('deleteComment', { id: id }); },
+    deleteGuidedWorkout: function (id) { return removeWorkout({ progId: id }, id); },
     pickPhoto: function () {
       return new Promise(function (res) {
         var inp = document.createElement('input'); inp.type = 'file'; inp.accept = 'image/*'; inp.hidden = true;
@@ -555,7 +556,7 @@ h2.h{font-size:18px}
   // any older data that comes back from the server, so the screen never flips back while the save is on its way.
   function easyPin(on) { ui.easyPin = { on: on, until: Date.now() + 120000 }; S.me.easy = on; }
   function easyPinApply() { if (S && S.me && ui.easyPin && Date.now() < ui.easyPin.until) S.me.easy = ui.easyPin.on; }
-  function queue(action, data, onFail) { outbox.push({ action: action, data: data, onFail: onFail }); if (outbox.length === 1) sendNext(); }
+  function queue(action, data, onFail, onSuccess) { outbox.push({ action: action, data: data, onFail: onFail, onSuccess: onSuccess }); if (outbox.length === 1) sendNext(); }
   function sendNext() {
     var op = outbox[0]; if (!op) return;
     api(op.action, op.data, false, { noState: true, noLock: true }).then(function (j) {
@@ -567,7 +568,18 @@ h2.h{font-size:18px}
       }
       outbox.shift();
       if (!outbox.length && j.state) { S = j.state; easyPinApply(); apiApplied = apiSeq; lsSet('bcd_state', JSON.stringify(S)); if (!typing()) render(); }
+      if (op.onSuccess) op.onSuccess(j);
       sendNext();
+    });
+  }
+  function removeWorkout(req, progId) {
+    return new Promise(function(resolve) {
+      queue('deleteWorkout', req, function() { resolve(false); }, function() {
+        for (var k in ui.profiles) ui.profiles[k].items = (ui.profiles[k].items || []).filter(function(it) { return !(req.id && it.id === req.id) && !(progId && it.progId === progId); });
+        if (window.WAGProg && progId) WAGProg.workoutDeleted(progId);
+        if (!typing()) render();
+        resolve(true);
+      });
     });
   }
   // ui.busy = something that changes data is in flight (taps are held). The buttons spin for any visible request.
@@ -847,8 +859,8 @@ h2.h{font-size:18px}
       if (it.stack) return stackCard(it.stack);
       var c = it.kind === 'w' ? workoutCard(it) : it.type === 'post' ? postCard(it) : eventCard(it);
       if (!swipe) return c;
-      var canDel = S.me.admin && !(it.kind === 'e' && /^bet/.test(it.type));
-      return '<div class="swp"><div class="swa"><button data-a="hidePost" data-id="' + esc(it.id) + '">Hide</button>' + (canDel ? '<button class="del" data-a="adminDel" data-id="' + esc(it.id) + '">Delete</button>' : '') + '</div><div class="swc">' + c + '</div></div>';
+      var canDel = it.canDelete || (S.me.admin && !(it.kind === 'e' && /^bet/.test(it.type)));
+      return '<div class="swp"><div class="swa"><button data-a="hidePost" data-id="' + esc(it.id) + '">Hide</button>' + (canDel ? '<button class="del" data-a="' + (it.canDelete ? 'delW' : 'adminDel') + '" data-id="' + esc(it.id) + '">Delete</button>' : '') + '</div><div class="swc">' + c + '</div></div>';
     }).join('');
   }
 
@@ -2083,11 +2095,9 @@ h2.h{font-size:18px}
       render(); queue('deleteComment', { id: id });
     },
     delW: function (id) {
-      if (!confirm('Delete this workout?')) return;
-      S.feed = S.feed.filter(function (x) { return x.id !== id; });
-      for (var k in ui.profiles) ui.profiles[k].items = (ui.profiles[k].items || []).filter(function (x) { return x.id !== id; });
-      render();
-      queue('deleteWorkout', { id: id });
+      var it = findItem(id)[0];
+      if (!it || !it.canDelete || !confirm('Permanently delete this workout and its comments, reactions and photos? This cannot be undone. Synced WHOOP or Strava activities are kept.')) return;
+      removeWorkout({ id: id }, it.progId);
     },
     editW: function (id) {
       var it = findItem(id)[0]; if (!it) return;
@@ -2460,6 +2470,8 @@ h2.h{font-size:18px}
     },
     unhidePosts: function () { S.me.hidden = []; render(); api('unhidePosts', { clear: '1' }, true); },
     adminDel: function (id) {
+      var it = findItem(id)[0];
+      if (it && it.kind === 'w' && it.source === 'app') return ACT.delW(id);
       if (!confirm('Delete this post for everyone? This cannot be undone.')) return;
       api('adminDelete', { id: id }).then(done);
     },
