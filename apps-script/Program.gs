@@ -41,6 +41,7 @@ function progApi_(me, action, req) {
   var settings = readSettings_();
   if (!sessionsAllowed_(me, settings) && !progAllowed_(me, settings)) return { ok: false, error: 'Not available yet.' };
   try {
+    if (/^progExercise(?:Index|Resolve|Card|Image|Review)$/.test(action)) return exApi_(me, action, req, settings);
     if (action === 'progState') return withReadCache_(function() { return { ok: true, prog: progState_(me) }; });
     if (action === 'progImport') return progImport_(me, req, settings);
     if (action === 'progPlan') { if (!progAllowed_(me, settings)) return { ok: false, error: 'Not available yet.' }; return progPlanImport_(me, req, settings); }
@@ -61,7 +62,7 @@ function progState_(me) {
     if (r.owner === me.pid && mine[r.tbl]) mine[r.tbl].push(r.data);
     if (r.tbl !== 'Sessions') return;
     ids[r.id] = true;
-    if (r.owner !== me.pid) shared.push({ owner: r.owner, ownerName: people[r.owner] || '', id: r.id, name: r.data.name, tags: r.data.tags || [], text: r.data.text, created: r.data.created || 0 });
+    if (r.owner !== me.pid) shared.push({ owner: r.owner, ownerName: people[r.owner] || '', id: r.id, name: r.data.name, tags: r.data.tags || [], text: r.data.text, summary: r.data.summary || '', minutes: r.data.minutes || 0, difficulty: r.data.difficulty || 0, category: r.data.category || '', intensity: r.data.intensity || '', equipment: r.data.equipment || [], muscles: r.data.muscles || [], exerciseRefs: r.data.exerciseRefs || {}, created: r.data.created || 0 });
   });
   // WHOOP numbers for each guided workout: the same match the feed makes (the posted workout merged with the WHOOP one).
   var whoopOf = {};
@@ -131,12 +132,13 @@ function progWrite_(me, req, settings) {
 //  describe (req.describe): a session already in the format (the form builder, an edited session): only the card details.
 // Card details per session, in "#" order: name, summary (3 to 6 words), minutes (realistic total), tags.
 var PROG_DETAILS_SCHEMA = { type: 'array', items: { type: 'object', properties: {
-  name: { type: 'string' }, summary: { type: 'string' }, minutes: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } },
-  required: ['name', 'summary', 'minutes', 'tags'], additionalProperties: false } };
+  name: { type: 'string' }, summary: { type: 'string' }, minutes: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } }, difficulty: {type:'integer'}, category:{type:'string'}, intensity:{type:'string'}, equipment:{type:'array',items:{type:'string'}}, muscles:{type:'array',items:{type:'string'}} },
+  required: ['name', 'summary', 'minutes', 'tags','difficulty','category','intensity','equipment','muscles'], additionalProperties: false } };
 var PROG_DETAILS_RULES = '"sessions" has one entry per session, in the same order as the "#" headings: "name" (the heading, or a short name if there is none), ' +
   '"summary" (a plain 3 to 6 word description for a list, e.g. "basic kettlebell routine", "heavy squat day with EMOM finisher"), ' +
   '"minutes" (a realistic estimate of the whole session in minutes, counting warm-up, sets, rest and transitions), ' +
-  '"tags" (2 to 4 short lowercase tags, e.g. "kettlebell", "legs", "conditioning").';
+  '"tags" (2 to 4 short lowercase tags, e.g. "kettlebell", "legs", "conditioning"), "difficulty" (1–5 overall challenge), "category" (strength, conditioning, mobility, hybrid), "intensity" (easy, moderate, hard), "equipment" (short list), and "muscles" (main target groups).';
+function progMeta_(x) { return {difficulty:Math.max(1,Math.min(5,Math.round(Number(x.difficulty)||1))),category:['strength','conditioning','mobility','hybrid'].indexOf(x.category)>=0?x.category:'',intensity:['easy','moderate','hard'].indexOf(x.intensity)>=0?x.intensity:'',equipment:(x.equipment||[]).map(function(t){return str_(t).slice(0,40);}).slice(0,8),muscles:(x.muscles||[]).map(function(t){return str_(t).slice(0,40);}).slice(0,8)}; }
 function progImport_(me, req, settings) {
   var key = scrubKey_(), text = str_(req.text), describe = !!req.describe;
   if (!key) return { ok: true, noAi: true };
@@ -164,8 +166,8 @@ function progImport_(me, req, settings) {
   if (!out || (!describe && !str_(out.text))) throw new Error('The AI did not return a workout. Try again.');
   var sessions = (out.sessions || []).map(function(x) {
     var m = parseInt(x.minutes, 10);
-    return { name: str_(x.name).slice(0, 80), summary: str_(x.summary).slice(0, 80), minutes: m > 0 && m < 600 ? m : 0,
-      tags: (x.tags || []).map(function(t) { return str_(t).toLowerCase().slice(0, 24); }).filter(String).slice(0, 4) };
+    return Object.assign({ name: str_(x.name).slice(0, 80), summary: str_(x.summary).slice(0, 80), minutes: m > 0 && m < 600 ? m : 0,
+      tags: (x.tags || []).map(function(t) { return str_(t).toLowerCase().slice(0, 24); }).filter(String).slice(0, 4) },progMeta_(x));
   });
   return describe ? { ok: true, sessions: sessions }
     : { ok: true, text: String(out.text).replace(/^```[a-z]*\n?|```$/g, '').trim(), note: str_(out.note), sessions: sessions };
@@ -183,8 +185,8 @@ function progPlanImport_(me, req, settings) {
   if (n >= PROG_PLAN_IMPORTS_PER_DAY) throw new Error('That is the limit for today. Try again tomorrow.');
   cache.put(ck, String(n + 1), 86400);
   var schema = { type: 'object', additionalProperties: false, required: ['sessions', 'blocks', 'weeks', 'note'], properties: {
-    sessions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['ref', 'text', 'summary', 'minutes', 'tags'], properties: {
-      ref: { type: 'string' }, text: { type: 'string' }, summary: { type: 'string' }, minutes: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } } } } },
+    sessions: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['ref', 'text', 'summary', 'minutes', 'tags','difficulty','category','intensity','equipment','muscles'], properties: {
+      ref: { type: 'string' }, text: { type: 'string' }, summary: { type: 'string' }, minutes: { type: 'integer' }, tags: { type: 'array', items: { type: 'string' } },difficulty:{type:'integer'},category:{type:'string'},intensity:{type:'string'},equipment:{type:'array',items:{type:'string'}},muscles:{type:'array',items:{type:'string'}} } } },
     blocks: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'days'], properties: {
       name: { type: 'string' }, days: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['sessions'], properties: { sessions: { type: 'array', items: { type: 'string' } } } } } } } },
     weeks: { type: 'array', items: { type: 'string' } },
@@ -193,7 +195,7 @@ function progPlanImport_(me, req, settings) {
     model: str_(settings.program_model) || 'claude-opus-5-5', max_tokens: 24000,
     system: PROG_SYNTAX + '\n\nYou are building a whole training plan. Return JSON:\n' +
       '- "sessions": every distinct workout in the plan. "ref" is a short unique id you make up (e.g. "w1d1"). "text" is that ONE session in the session format above (starts with a "# Name" heading, never a code fence). ' +
-      '"summary" is a plain 3 to 6 word description, "minutes" a realistic estimate of the whole session, "tags" 2 to 4 short lowercase tags. If the same workout repeats, list it once and reuse its ref.\n' +
+      '"summary" is a plain 3 to 6 word description, "minutes" a realistic estimate of the whole session, "tags" 2 to 4 short lowercase tags. Include difficulty 1–5, category (strength, conditioning, mobility, hybrid), intensity (easy, moderate, hard), equipment and muscles arrays. If the same workout repeats, list it once and reuse its ref.\n' +
       '- "blocks": a block is ONE week of training. "name" (e.g. "Week 1" or "Heavy week"), "days" is exactly 7 entries, Monday first to Sunday last; each entry has "sessions": the refs done that day in order, or an empty list for a rest day. If several weeks are identical, make one block and repeat it in "weeks".\n' +
       '- "weeks": the order of the program, one entry per calendar week: the NAME of the block for that week.\n' +
       '- "note": one short sentence about anything you had to guess (units, which day each workout falls on), or empty.\n' +
@@ -213,8 +215,8 @@ function progPlanImport_(me, req, settings) {
   var refs = {};
   var sessions = out.sessions.slice(0, 80).map(function(x) {
     var m = parseInt(x.minutes, 10); refs[str_(x.ref)] = true;
-    return { ref: str_(x.ref).slice(0, 40), text: String(x.text || '').replace(/^```[a-z]*\n?|```$/g, '').trim(), summary: str_(x.summary).slice(0, 80), minutes: m > 0 && m < 600 ? m : 0,
-      tags: (x.tags || []).map(function(t) { return str_(t).toLowerCase().slice(0, 24); }).filter(String).slice(0, 4) };
+    return Object.assign({ ref: str_(x.ref).slice(0, 40), text: String(x.text || '').replace(/^```[a-z]*\n?|```$/g, '').trim(), summary: str_(x.summary).slice(0, 80), minutes: m > 0 && m < 600 ? m : 0,
+      tags: (x.tags || []).map(function(t) { return str_(t).toLowerCase().slice(0, 24); }).filter(String).slice(0, 4) },progMeta_(x));
   });
   var blocks = (out.blocks || []).slice(0, 30).map(function(b) {
     var days = []; for (var i = 0; i < 7; i++) days.push(((b.days || [])[i] || { sessions: [] }).sessions.map(str_).filter(function(x) { return refs[x]; }));
