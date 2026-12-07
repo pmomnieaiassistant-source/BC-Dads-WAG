@@ -184,8 +184,10 @@
   }
   function guideBtn(name) {
     if(!name||/^(rest|recover|recovery|break|complex)$/i.test(name))return '';
-    const hit=exLookup(name);
-    return '<button class="ex-help" data-pa="exGuide" data-pv="'+esc(hit?hit.id:name)+'" aria-label="How to do '+esc(name)+'" title="Exercise guide">?</button>';
+    const hit=exLookup(name), key=exKey(name);
+    const saved=S.Sessions.concat(SHARED).find(x=>x.exerciseRefs&&x.exerciseRefs[key]);
+    const ref=hit?hit.id:saved?saved.exerciseRefs[key]:name;
+    return '<button class="ex-help" data-pa="exGuide" data-pv="'+esc(ref)+'" aria-label="How to do '+esc(name)+'" title="Exercise guide">?</button>';
   }
   function stepGuide(st){return st.parts&&st.parts.length?st.parts.map(p=>guideBtn(p.name)).join(''):guideBtn(st.name);}
   function cardGuides(c){return (c.steps||[]).map(stepGuide).join('');}

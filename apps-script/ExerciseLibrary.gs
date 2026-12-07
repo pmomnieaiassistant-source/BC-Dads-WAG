@@ -64,6 +64,9 @@ var EXERCISE_SEEDS = [
     "name": "Single-arm Kettlebell Swing",
     "aliases": [
       "one arm kettlebell swing",
+      "one arm kb swing",
+      "single arm kettlebell swings",
+      "one arm kettlebell swings",
       "single arm kb swing",
       "1 arm kb swing",
       "one armed kettlebell swing"
@@ -491,7 +494,10 @@ function exIndex_(reg) {
 }
 function exWrite_(reg,x) {
   var s=exSheet_('Exercise_Library',['exercise_id','record_json','updated_at'],true);
-  s.getRange(reg.rows[x.id]||s.getLastRow()+1,1,1,3).setNumberFormat('@').setValues([[x.id,JSON.stringify(x),nowIso_()]]);
+  var row=reg.rows[x.id]||s.getLastRow()+1;
+  s.getRange(row,1,1,3).setNumberFormat('@').setValues([[x.id,JSON.stringify(x),nowIso_()]]);
+  reg.records[x.id]=x;reg.rows[x.id]=row;
+  [x.name].concat(x.aliases||[]).forEach(function(n){var k=exKey_(n);if(k&&!reg.aliases[k])reg.aliases[k]=x.id;});
 }
 function exDraft_(name,ai) {
   var x={id:exId_(name),name:exText_(name,100),aliases:[],equipment:'',muscles:[],difficulty:null,category:'',unilateral:false,description:'',cues:[],illustration:'',status:'pending',source:'unreviewed'};
@@ -537,7 +543,7 @@ function exResolve_(me,names,settings,generate) {
         // Reuse a canonical record only when its normalized name/alias matches; distinct variants stay distinct.
         var same=exFind_(reg,x.name);
         if(same){x=Object.assign({},same,{aliases:(same.aliases||[]).concat([n]).filter(function(v,i,a){return a.indexOf(v)===i;}).slice(0,60)});}
-        exWrite_(reg,x);reg=exRegistry_();
+        exWrite_(reg,x);
       });
     }finally{lock.releaseLock();}
   }
