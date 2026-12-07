@@ -22,10 +22,10 @@
     const s=st||{},name=s.name||opts.name||'Movement';
     const explicit=sideName(name), each=!!(s.side||s.sideEach||opts.sideEach);
     const timed=positive(opts.duration), isStretch=/stretch|mobility|hold/i.test(name)&&! /bilateral|both sides|child.s pose/i.test(name);
-    const uni=!explicit&&(each||opts.unilateral&&opts.unilateral(s)||/\b(?:single|one|1)[ -]?(?:arm|leg)\b|\bside plank\b/i.test(name)||isStretch&&/hip flexor|hamstring|quad|calf|glute|piriformis|ankle|lat stretch/i.test(name));
+    const uni=!explicit&&(each||! /alternating|alternate|dead bug|mountain climber|walking lunges/i.test(name)&&(opts.unilateral&&opts.unilateral(s)||/\b(?:single|one|1)[ -]?(?:arm|leg)\b|\bside plank\b/i.test(name)||isStretch&&/hip flexor|hamstring|quad|calf|glute|piriformis|ankle|lat stretch/i.test(name)));
     const switchHalf=!!(s.switchHalf||/switch|change sides/i.test([s.desc].concat(s.notes||[]).join(' '))||isStretch&&uni);
     const reps=opts.reps!=null?String(opts.reps):s.reps!=null?String(s.reps):'';
-    const make=(side,duration)=>({kind:'work',name,steps:[s],dur:duration,reps,side:side||'',set:opts.set,cell:opts.cell,round:opts.round,load:opts.load||null,desc:opts.desc||s.desc||'',target:s.amount&&s.amount.sec==null?s.amount.raw:'',notes:(opts.notes||[]).concat(s.notes||[]),countable:true});
+    const make=(side,duration)=>({kind:'work',name,steps:[s],dur:duration,reps,side:side||'',set:opts.set,cell:opts.cell,round:opts.round,load:opts.load||null,desc:opts.desc||s.desc||'',target:s.amount&&s.amount.sec==null?s.amount.raw:'',notes:(opts.notes||[]).concat(s.notes||[]),countable:true,fixed:!!opts.fixed});
     if(explicit)return [make(explicit,timed)];
     if(each&&!timed)return [make('Right',null),make('Left',null)];
     if(timed&&each&&s.sideEach&&!opts.fixed)return [make('Right',timed),make('Left',timed)];
@@ -36,7 +36,7 @@
   }
   function compile(c,opts={}){
     const steps=c.steps||[],format=c.format,bonus=!!opts.bonus,segments=[];
-    const rest=(d,cell,round,open=false)=>{if(open||positive(d))segments.push({kind:'rest',name:'Rest',dur:open?null:+d,steps:[],cell,round,countable:false});};
+    const rest=(d,cell,round,open=false,fixed=false)=>{if(open||positive(d))segments.push({kind:'rest',name:'Rest',dur:open?null:+d,steps:[],cell,round,countable:false,fixed});};
     let cells=1,cols=1,repeatable=false;
     const add=(st,o)=>segments.push(...single(st,Object.assign({unilateral:opts.unilateral},o)));
     const grouped=(name,ss,dur,cell,round,extra={})=>segments.push(Object.assign({kind:'work',name,steps:ss,dur:positive(dur),cell,round,countable:true,reps:'',side:''},extra));
@@ -61,24 +61,25 @@
       });
     }else if(format==='emom'||format==='intervals'){
       cols=cycle(c);const n=bonus?cols:limit(c.rounds);cells=n;
-      repeatable=!c.pyramid&&n>0&&(format==='emom'||n%cols===0);
+      repeatable=!c.pyramid&&n>0&&(n%cols===0||bonus);
       for(let i=0;i<n;i++){
         const ss=slotSteps(c,i+1),round=(opts.roundOffset||0)+Math.floor(i/cols);
         const work=format==='emom'?{sec:c.every}:c.pyramid?(c.works||[])[i]:c.work;
         const d=positive(work&&work.sec);
         if(format==='emom'){
-          const st=ss.length===1?ss[0]:null,explicit=st&&positive(st.amount&&st.amount.sec);
+          const st=ss.length===1?ss[0]:null,oneSide=st&&positive(st.amount&&st.amount.sec),explicit=oneSide*(st&&st.sideEach?2:1);
           if(st&&explicit&&d&&explicit<d){
             add(st,{duration:explicit,cell:i,round,load:st.load||c.load,fixed:true});
-            rest(d-explicit,i,round);
+            if(st.reps)segments.filter(x=>x.cell===i&&x.kind==='work').forEach(x=>x.earlyRest=true);
+            rest(d-explicit,i,round,false,true);
           }else if(st){
             add(st,{duration:d,cell:i,round,load:st.load||c.load,fixed:true});
             // In an EMOM, finishing reps early means rest until the next fixed slot.
             if(st.reps)segments.filter(x=>x.cell===i&&x.kind==='work').forEach(x=>{if(x.dur!=null)x.earlyRest=true;});
-          }else grouped('EMOM',ss,d,i,round,{earlyRest:ss.some(x=>x.reps),grouped:true});
+          }else grouped(ss.length?'EMOM':'Unassigned EMOM slot',ss,d,i,round,{earlyRest:ss.some(x=>x.reps),grouped:true,fixed:true});
         }else{
           if(ss.length===1){add(ss[0],{duration:d,cell:i,round,load:ss[0].load||c.load,fixed:true});if(ss[0].reps&&d)segments.filter(x=>x.cell===i&&x.kind==='work').forEach(x=>x.earlyRest=true);}
-          else grouped(c.title||'Interval',ss,d,i,round,{target:work&&work.raw||''});
+          else grouped(c.title||'Interval',ss,d,i,round,{target:work&&work.raw||'',fixed:!!d,earlyRest:!!d&&ss.some(x=>x.reps),grouped:true});
           if(i<n-1)rest(c.restEqWork?d:c.rest,i,round,c.restOpen);
         }
         const last=segments.filter(x=>x.cell===i&&x.kind==='work').slice(-1)[0];
@@ -89,7 +90,7 @@
       add(st,{duration:c.amount&&c.amount.sec,cell:0,round:0,desc:c.target||'',load:st.load});
       if(c.amount&&c.amount.sec==null)segments[0].target=c.amount.raw||'';
     }else if(format==='deathby'){
-      cells=60;for(let i=0;i<60;i++)grouped(c.title||'Death by',steps,60,i,i,{reps:String(i+1),earlyRest:true,deathby:true});
+      cells=60;for(let i=0;i<60;i++)grouped(c.title||'Death by',steps,60,i,i,{reps:String(i+1),earlyRest:true,deathby:true,fixed:true});
     }else if(format==='amrap'||format==='test'||format==='fortime'||format==='rft'||format==='ladder'){
       grouped(c.title||format,steps,c.dur||c.cap,0,0,{counter:format==='amrap'||format==='rft',roundGoal:format==='rft'?c.rounds:null,scheme:format==='ladder'?c.scheme:null,manualFinish:format!=='amrap',grouped:true});
     }else{
@@ -109,16 +110,18 @@
     const p=position(g,now);if(p.done)return null;
     const s=p.segment;
     // Retain the deadline for early EMOM completion, but record the rep confirmation once.
-    if(reason==='complete'&&s.earlyRest&&!g.early&&p.remaining>0){
-      g.early=true;return {segment:s,reason:'complete',elapsed:p.elapsed,early:true};
+    if(g.pausedAt!=null)return null;
+    if(!g.early&&p.remaining>0&&((reason==='complete'&&s.earlyRest)||(reason==='skip'&&s.fixed))){
+      g.early=true;g.earlyReason=reason;return {segment:s,reason,elapsed:p.elapsed,early:true};
     }
+    if(g.early&&reason!=='timer')return null;
     if(reason==='timer'&&!p.expired)return null;
     if(g.pausedAt!=null&&reason==='timer')return null;
-    const event={segment:s,reason:g.early?'confirmed-timer':reason,elapsed:reason==='timer'&&s.dur!=null?s.dur*1000:p.elapsed,early:false,alreadyConfirmed:g.early};
+    const event={segment:s,reason:g.early?(g.earlyReason==='skip'?'skipped-timer':'confirmed-timer'):reason,elapsed:reason==='timer'&&s.dur!=null?s.dur*1000:p.elapsed,early:false,alreadyConfirmed:g.early};
     const nextAt=reason==='timer'&&s.dur!=null?g.at+s.dur*1000:now;
     const next=g.plan.segments[g.step+1];
     if(!next||next.cell!==s.cell){if(!g.completed.includes(s.cell))g.completed.push(s.cell);}
-    g.step++;g.at=nextAt;g.pausedAt=null;g.early=false;
+    g.step++;g.at=nextAt;g.pausedAt=null;g.early=false;g.earlyReason=null;
     return event;
   }
   function pause(g,now){if(g.pausedAt==null)g.pausedAt=now;else{g.at+=now-g.pausedAt;g.pausedAt=null;}}

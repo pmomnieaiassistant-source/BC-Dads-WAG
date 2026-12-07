@@ -2488,7 +2488,7 @@ h2.h{font-size:18px}
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadSW || wait) return;                 // first install: nothing to refresh
       function go() {
-        if (ui.stack.length || ui.busy || spinCount || outbox.length || typing()) return;
+        if (ui.stack.length || ui.busy || spinCount || outbox.length || typing() || (window.WAGProg && WAGProg.active())) return;
         clearInterval(wait); toast('Updating to the new version\u2026'); setTimeout(function () { location.reload(); }, 600);
       }
       wait = setInterval(go, 1500); go();

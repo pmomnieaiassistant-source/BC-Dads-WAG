@@ -355,7 +355,7 @@
   }
   function stepText(st, withLoad = true) {
     if (!st) return '';
-    const amt = st.amount ? st.amount.raw || (st.amount.sec ? mmss(st.amount.sec) : '') : '';
+    const amt = st.amount ? (st.amount.raw || (st.amount.sec ? mmss(st.amount.sec) : ''))+(st.sideEach?' / side':'') : '';
     const reps = st.reps ? st.reps + (st.side ? '/side' : '') : '';
     let s = [st.label, amt || reps, st.name].filter(Boolean).join(' ');
     if (st.complex && st.parts) s = 'Complex: ' + st.parts.map(p => stepText(p, false)).join(', ');
@@ -1171,6 +1171,7 @@
   const saveAct = () => LS.set('active', ACT);
   function startWorkout({ sessionId = null, snap = null, name = '' }) {
     if (ACT) { toast('Finish or discard the current workout first'); openActive(); return; }
+    loadExerciseIndex().catch(()=>{});
     const s = sessionId ? sesById(sessionId) : null;
     const p = snap || (s ? JSON.parse(JSON.stringify(parsed(s))) : { phases: [], notes: [] });
     ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, log: {}, notes: '' };
@@ -1223,7 +1224,7 @@
     const secs=Math.max(0,Math.round(e.elapsed/1000));z.seconds+=secs;
     const movements=s.steps&&s.steps.length?s.steps:[{name:s.name}];
     // Keep aggregated actual totals, not a long event stream in a single Sheets cell.
-    movements.forEach(st=>{
+    (s.grouped&&(s.counter||s.manualFinish)&&!repTarget?[]:movements).forEach(st=>{
       const name=String(st.name||s.name||'Movement').slice(0,80),side=s.side||'';
       let m=z.movements.find(x=>x.name===name&&x.side===side);
       if(!m&&z.movements.length<48){m={name,side,sets:0,reps:0,seconds:0,unconfirmed:0};z.movements.push(m);}
@@ -1270,7 +1271,7 @@
     const ev=WAGGuide.advance(run,now,reason);if(!ev)return false;
     guideRecord(ev);guideSyncGrid();
     if(!run.plan.segments[run.step])guideReachedEnd(reason==='timer'?run.at:now);
-    else if(!ev.early&&run.plan.segments[run.step].dur==null&&run.at<now)run.at=now;
+    if(!ev.early&&g.mode==='work'&&g.run&&g.run.plan.segments[g.run.step]&&g.run.plan.segments[g.run.step].dur==null&&g.run.at<now)g.run.at=now;
     saveAct();return true;
   }
   function guideTick(now=Date.now()){
@@ -1329,7 +1330,7 @@
     }
     if(p.done)return '<div class="timer done guide-screen"><div class="mid">Moving to next exercise…</div></div>';
     const q=p.segment,active=g.offset+q.cell,early=run.early,kind=early?'rest':q.kind,previous=run.plan.segments[run.step-1];
-    const switching=q.kind==='work'&&q.side&&previous&&previous.side&&previous.side!==q.side&&previous.cell===q.cell&&p.elapsed<2200;
+    const switching=q.kind==='work'&&q.side&&previous&&previous.side&&previous.side!==q.side&&(previous.cell===q.cell||previous.name===q.name)&&p.elapsed<2200;
     const clock=p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
     const name=early?'Rest':q.name,set=q.set!=null&&lg.sets?lg.sets[q.set]:null;
     const det=[q.reps?q.reps+' reps':'',q.target,q.desc,q.load?loadText(q.load,q.name):''].filter(Boolean).join(' · ');
@@ -1347,7 +1348,7 @@
       (!early&&q.notes&&q.notes.length?'<div class="guide-notes">'+q.notes.map(n=>esc(n)).join(' · ')+'</div>':'')+
       '<div class="next">Next: '+esc(guideNext(g))+'</div></div>'+guideGrid(z,q.cell>=0?active:-1)+
       '<div class="ctl">'+(paused?'<button class="main" data-pa="guidePause">Resume</button>':confirm?'<button class="main" data-pa="guideComplete">Press when complete</button>':q.kind==='rest'&&q.dur==null?'<button class="main" data-pa="guideComplete">Ready</button>':'')+
-      (!paused&&q.kind==='rest'&&q.dur!=null&&!early?'<button data-pa="guideSkip">Skip rest</button>':'')+
+      (!paused&&q.kind==='rest'&&q.dur!=null&&!early&&!q.fixed?'<button data-pa="guideSkip">Skip rest</button>':'')+
       (!paused&&q.kind==='work'&&!early?'<button data-pa="guideSkip">Skip</button>':'')+
       (!paused?'<button data-pa="guideMenu" aria-label="Workout options">'+ic('menu',20)+'</button>':'')+'</div></div>';
   }
@@ -1377,9 +1378,9 @@
     }
   },200);
   A.guidePause=()=>{guideTick();guidePause();guideDraw();};
-  A.guideComplete=()=>{guideTick();if(ACT&&ACT.guide&&ACT.guide.mode==='work'){guideAdvance('complete');guideDraw();}};
+  A.guideComplete=()=>{if(guideTick()){guideDraw();return;}if(ACT&&ACT.guide&&ACT.guide.mode==='work'){guideAdvance('complete');guideDraw();}};
   A.guideSkip=async()=>{
-    guideTick();const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;
+    if(guideTick()){guideDraw();return;}const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;
     const q=g.run.plan.segments[g.run.step];if(!q)return;
     if(q.kind==='rest'||q.kind==='prep'){guideAdvance('skip');guideDraw();return;}
     const run=g.run,stamp=run.step,wasPaused=run.pausedAt!=null;
@@ -1470,7 +1471,7 @@
     });
     if(!r){if(ACT===finishing&&resume)guidePause();guideDraw();return;}
     if(ACT!==finishing)return;
-    if(g&&g.mode!=='done'&&guideEntry()){const lg=guideEntry();guideResult(lg,guideBlock().c,g);if(!lg.status&&lg.guided&&lg.guided.done.length)lg.status='partial';}
+    if(g&&g.mode!=='done'&&guideEntry()){const lg=guideEntry();guideResult(lg,guideBlock().c,g);if(!lg.status&&lg.guided&&lg.guided.done.length)lg.status=g.mode==='choice'&&!lg.guided.missed.length&&lg.guided.done.length===lg.guided.cells?'done':'partial';}
     ACT.notes = r.text;
     const summary = cards.map(({ c, key }) => { const lg = ACT.log[key] || {}; return { t: cardTitle(c), r: lg.status === 'skipped' ? 'Skipped' + (lg.note ? ' (' + lg.note + ')' : '') : (logLine({ sets: lg.sets, result: lg.result }) || (lg.status === 'done' ? cardSummary(c) : 'Not done')) }; });
     const row = {
