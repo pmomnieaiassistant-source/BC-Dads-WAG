@@ -9,6 +9,9 @@
 
   // ---------- small value parsers ----------
 
+  // Coaches often write “30-second plank”; normalize only explicit time units.
+  const normalizeDuration = s => s.replace(/(\d)[-–‑](?=(?:seconds?|secs?|minutes?|mins?)\b)/gi, '$1 ');
+
   /** Seconds from "90s", "3:00", "1:00:00", "20 min", "2m". A bare number uses `bare` ('s' or 'm'). */
   function parseTime(str, bare) {
     const s = String(str == null ? '' : str).trim().toLowerCase();
@@ -23,14 +26,14 @@
   }
 
   const DIST = { m: 1, meter: 1, meters: 1, metre: 1, metres: 1, km: 1000, k: 1000, mi: 1609.344, mile: 1609.344, miles: 1609.344, ft: 0.3048, feet: 0.3048, yd: 0.9144, yds: 0.9144, yards: 0.9144 };
-  const AMOUNT_RE = /^(\d+:\d{2}(?::\d{2})?|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds|min|mins|minutes|m|meters?|metres?|km|k|mi|miles?|ft|feet|yds?|yards|cal|cals|calories|kcal))$/i;
+  const AMOUNT_RE = /^(\d+:\d{2}(?::\d{2})?|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?|min|mins|minutes?|m|meters?|metres?|km|k|mi|miles?|ft|feet|yds?|yards|cal|cals|calories|kcal))$/i;
 
   /** Work amount: {sec} for time, {dist (meters), unit} for distance, {cal}. "m" here means meters. */
   function parseAmount(str) {
-    const s = String(str || '').trim().toLowerCase();
+    const s = normalizeDuration(String(str || '').trim().toLowerCase());
     let m;
     if (/^\d+:\d{2}(:\d{2})?$/.test(s)) return { sec: parseTime(s), raw: str.trim() };
-    if ((m = s.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds|min|mins|minutes)$/))) return { sec: parseTime(m[1] + m[2]), raw: str.trim() };
+    if ((m = s.match(/^(\d+(?:\.\d+)?)\s*(s|sec|secs|seconds?|min|mins|minutes?)$/))) return { sec: parseTime(m[1] + m[2]), raw: str.trim() };
     if ((m = s.match(/^(\d+(?:\.\d+)?)\s*(cal|cals|calories|kcal)$/))) return { cal: +m[1], raw: str.trim() };
     if ((m = s.match(/^(\d+(?:\.\d+)?)\s*(m|meters?|metres?|km|k|mi|miles?|ft|feet|yds?|yards)$/))) return { dist: Math.round(+m[1] * DIST[m[2]] * 10) / 10, unit: m[2], raw: str.trim() };
     return null;
@@ -73,7 +76,7 @@
    */
   function parseExercise(line) {
     const st = { raw: line.trim() };
-    let s = pullMods(line.trim(), st);
+    let s = pullMods(normalizeDuration(line.trim()), st);
     // load after the first "@"
     const at = s.indexOf('@');
     if (at >= 0) { st.load = parseLoad(s.slice(at + 1)); s = s.slice(0, at).trim(); }
@@ -81,16 +84,16 @@
     if ((m = s.match(/^([A-Za-z]\d{1,2})[.):]?\s+(.+)$/))) { st.label = m[1].toUpperCase(); s = m[2]; }
     for (const [re, name] of TECH) if (re.test(s)) { st.technique = name; s = s.replace(re, ' ').replace(/\s+/g, ' ').trim(); }
     // leading amount: "1 mi Run", "500m Row", "30s Plank", "1:00 Plank", "15 cal Bike"
-    if ((m = s.match(/^(\d+:\d{2}(?::\d{2})?|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds|min|mins|minutes|m|meters?|km|mi|miles?|ft|feet|yds?|yards|cal|cals|calories|kcal))\s+(.+)$/i)) && parseAmount(m[1])) {
+    if ((m = s.match(/^(\d+:\d{2}(?::\d{2})?|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?|min|mins|minutes?|m|meters?|km|mi|miles?|ft|feet|yds?|yards|cal|cals|calories|kcal))\s+(.+)$/i)) && parseAmount(m[1])) {
       st.amount = parseAmount(m[1]); s = m[2];
     } else if ((m = s.match(/^(\d+(?:-\d+)?\+?|max)\s*((?:\/\s*(?:side|arm|leg|s)|each(?:\s+(?:side|arm|leg))?|per\s+(?:side|arm|leg)|e\/s))?\s+(.+)$/i))) {
       st.reps = m[1].toLowerCase(); if (m[2]) st.side = true; s = m[3];
     }
     // trailing "5x5", "4x8-10", "3 x 6/2", "3x5+", "2x15/side", "3x30s"
-    if ((m = s.match(/\s(\d+)\s*[x×]\s*(\d+(?:-\d+)?\+?|max|\d+(?::\d{2})?\s*(?:s|sec|secs)?)(?:\s*\/\s*(\d+)(?!\s*(?:side|arm|leg)))?\s*((?:\/\s*(?:side|arm|leg|s)|each(?:\s+side)?|per\s+side))?\s*$/i))) {
+    if ((m = s.match(/\s(\d+)\s*[x×]\s*(\d+(?:-\d+)?\+?|max|\d+(?::\d{2})?\s*(?:s|secs?|seconds?)?)(?:\s*\/\s*(\d+)(?!\s*(?:side|arm|leg)))?\s*((?:\/\s*(?:side|arm|leg|s)|each(?:\s+side)?|per\s+side))?\s*$/i))) {
       st.sets = +m[1];
       const r = m[2].toLowerCase().replace(/\s/g, '');
-      if (/s$|sec|:/.test(r)) st.amount = { sec: parseTime(r, 's'), raw: m[2] }; else st.reps = r;
+      if (/(?:s|secs?|seconds?)$|:/.test(r)) st.amount = { sec: parseTime(r, 's'), raw: m[2] }; else st.reps = r;
       if (m[3]) st.cluster = +m[3];
       if (m[4]) st.side = true;
       s = s.slice(0, m.index).trim();
@@ -98,7 +101,7 @@
       st.reps = m[1].toLowerCase(); if (m[2]) st.side = true; s = s.slice(0, m.index).trim();
     }
     // trailing / middle amount with a descriptor: "Row 500m easy", "Bike 5:00 easy"
-    if (!st.amount && (m = s.match(/\s(\d+:\d{2}(?::\d{2})?|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds|min|mins|minutes|m|meters?|km|mi|miles?|ft|yds?|cal|cals|calories))\b(.*)$/i)) && parseAmount(m[1])) {
+    if (!st.amount && (m = s.match(/\s(\d+:\d{2}(?::\d{2})?|\d+(?:\.\d+)?\s*(?:s|sec|secs|seconds?|min|mins|minutes?|m|meters?|km|mi|miles?|ft|yds?|cal|cals|calories))\b(.*)$/i)) && parseAmount(m[1])) {
       st.amount = parseAmount(m[1]); const extra = m[2].trim(); if (extra) st.desc = extra; s = s.slice(0, m.index).trim();
     }
     st.name = s.replace(/[:,\-–\s]+$/, '').replace(/^[:,\-–\s]+/, '').trim();
@@ -119,18 +122,18 @@
       return [Object.assign({}, parts[0], { kind: 'drop', drops: parts.slice(1).map(p => ({ reps: p.reps, load: p.load })) })];
     }
     const o = {};
-    s = pullMods(s, o);
+    s = pullMods(normalizeDuration(s), o);
     let load = null;
     const at = s.indexOf('@');
     if (at >= 0) { load = parseLoad(s.slice(at + 1)); s = s.slice(0, at).trim(); }
     let count = 1, reps = null, amount = null;
-    if ((m = s.match(/^(\d+)\s*[x×]\s*(\d+(?:-\d+)?\+?|max|\d+(?::\d{2})?\s*(?:s|sec)?)(?:\s*\/\s*(\d+))?\s*((?:\/\s*side|each))?$/i))) {
+    if ((m = s.match(/^(\d+)\s*[x×]\s*(\d+(?:-\d+)?\+?|max|\d+(?::\d{2})?\s*(?:s|secs?|seconds?)?)(?:\s*\/\s*(\d+))?\s*((?:\/\s*side|each))?$/i))) {
       count = +m[1]; const r = m[2].replace(/\s/g, '').toLowerCase();
-      if (/s$|sec|:/.test(r)) amount = { sec: parseTime(r, 's') }; else reps = r;
+      if (/(?:s|secs?|seconds?)$|:/.test(r)) amount = { sec: parseTime(r, 's') }; else reps = r;
       if (m[3]) o.cluster = +m[3];
       if (m[4]) o.side = true;
     } else if ((m = s.match(/^(\d+(?:-\d+)?\+?|max)\s*((?:\/\s*side|each))?$/i))) { reps = m[1].toLowerCase(); if (m[2]) o.side = true; }
-    else if ((m = s.match(/^(\d+:\d{2}|\d+\s*(?:s|sec|secs))$/i))) amount = { sec: parseTime(m[1], 's') };
+    else if ((m = s.match(/^(\d+:\d{2}|\d+\s*(?:s|secs?|seconds?))$/i))) amount = { sec: parseTime(m[1], 's') };
     else if (!s && load) reps = '';
     else return null;
     const out = [];
@@ -260,6 +263,13 @@
         if (!body) return;
         if (!card) {
           if ((m = body.match(/^([a-z][a-z -]*?)\s*:\s*(.+)$/i)) && OPT_KEYS.includes(m[1].toLowerCase().replace(/\s+/g, '-'))) { applyOpt(m[1], m[2], ln, t); return; }
+          if (phase && /^warm[-– ]?up\b/i.test(phase.name)) {
+            const ex = parseExercise(body);
+            if (ex.name && (ex.amount || ex.reps != null) && ex.sets == null) {
+              startCard({ format: 'circuit', rounds: 1 }, ln, phase.name);
+              card.steps.push(ex); step = ex; return;
+            }
+          }
           startCard({ format: 'straight' }, ln, body); addStepToStraight(card, parseExercise(body)); return;
         }
         if (nested && step) {

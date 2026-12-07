@@ -213,7 +213,7 @@
   function setsSummary(st) {
     const sets = (st.sets || []).filter(s => s.kind !== 'warmup'), wu = (st.sets || []).length - sets.length;
     if (!sets.length) return stepText(st);
-    const same = sets.every(s => s.reps === sets[0].reps && JSON.stringify(s.load) === JSON.stringify(sets[0].load));
+    const same = sets.every(s => s.reps === sets[0].reps && s.amount?.sec === sets[0].amount?.sec && s.side === sets[0].side && JSON.stringify(s.load) === JSON.stringify(sets[0].load));
     const rp = s => s.amount ? mmss(s.amount.sec) : (s.reps || '') + (s.side ? '/side' : '');
     let txt = same ? `${sets.length} × ${rp(sets[0])}` : sets.map(rp).join(', ');
     const loads = [...new Set(sets.map(s => s.load && loadText(s.load, st.name)).filter(Boolean))];
@@ -1145,11 +1145,12 @@
           ${(c.notes || []).concat(st.notes || []).map(n => `<div class="hint" style="color:var(--text)">${esc(n)}</div>`).join('')}
           ${lt ? `<div class="hint">Last time · ${esc(lt)}</div>` : ''}
           ${st.sets.some(s => s.load && s.load.kind === 'pct' && !maxFor(st.name, s.load.of)) ? `<div class="hint">Add your ${esc(st.name)} max (Sessions → ☰ → Your maxes) to turn the percentages into weights.</div>` : ''}
-          <div class="setrow" style="padding-bottom:0"><span></span><div class="unit">REPS</div><div class="unit">WEIGHT</div><span></span></div>
+          <div class="setrow" style="padding-bottom:0"><span></span><div class="unit">${lg.sets.some(s => s.time) ? (lg.sets.every(s => s.time) ? 'TIME' : 'REPS / TIME') : 'REPS'}</div><div class="unit">WEIGHT</div><span></span></div>
           ${lg.sets.map((s, i) => `<div class="setrow ${s.done ? 'done' : ''}"><div class="k">${s.kind === 'warmup' ? 'Warm-up' : s.kind === 'backoff' ? 'Back-off' : s.kind === 'mini' ? 'Mini' : s.kind === 'drop' ? 'Drop' : s.kind === 'top' ? 'Top' : 'Set ' + (lg.sets.slice(0, i + 1).filter(x => x.kind !== 'warmup').length)}${s.amrap ? '<br><span style="color:var(--lime)">AMRAP</span>' : ''}</div>
             <div><input inputmode="numeric" data-set="${i}" data-f="${s.time ? 'time' : 'reps'}" value="${esc(s.time || s.reps)}" placeholder="${s.amrap ? 'max' : '–'}">${s.rpe ? `<div class="unit">RPE ${s.rpe}</div>` : s.rir != null ? `<div class="unit">RIR ${s.rir}</div>` : s.cluster ? `<div class="unit">clusters of ${s.cluster}</div>` : ''}</div>
             <div><input inputmode="decimal" data-set="${i}" data-f="load" value="${esc(s.load)}" placeholder="${esc(s.plan || '–')}"><div class="unit">${esc(s.plan && s.load !== '' ? s.plan : s.unit)}</div></div>
             <button class="setchk" data-pa="setDone" data-pv="${i}">${ic('check', 22, 3)}</button></div>
+            ${s.time && !s.done ? stepTimerButton('setTimer', i, window.MHParse.parseTime(s.time, 's')) : ''}
             ${s.drops ? `<div class="small muted" style="margin:-4px 0 6px 62px">then ${s.drops.map(d => `${d.reps} @ ${d.load ? d.load.raw : ''}`).join(' → ')}</div>` : ''}`).join('')}
           <button class="btn ghost sm" data-pa="setAdd">${ic('plus', 16)}Add set</button>
         </div>
@@ -1180,7 +1181,7 @@
       full: true,
       render: () => `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t">${FMT[c.format]}</div><span style="width:40px"></span></div>
         <div class="fbody"><h1 style="margin:4px 0;font-size:28px;letter-spacing:-.02em">${esc(c.title)}</h1><div class="muted">${esc(cardSummary(c))}</div>
-        <div class="card">${c.steps.map(st => `<div class="list-item" style="padding:10px 0"><div class="grow"><b>${esc(stepText(st))}</b>${st.alts ? `<div class="small muted">Options: ${esc(st.alts.join(' → '))}</div>` : ''}${st.parts ? `<div class="small muted">${esc(st.parts.map(p => stepText(p)).join(', '))}</div>` : ''}${(st.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</div></div>`).join('')}</div>
+        <div class="card">${c.steps.map((st, i) => `<div class="list-item" style="padding:10px 0"><div class="grow"><b>${esc(stepText(st))}</b>${st.alts ? `<div class="small muted">Options: ${esc(st.alts.join(' → '))}</div>` : ''}${st.parts ? `<div class="small muted">${esc(st.parts.map(p => stepText(p)).join(', '))}</div>` : ''}${(st.notes || []).map(x => `<div class="small muted">${esc(x)}</div>`).join('')}</div>${stepTimerButton('roundStepTimer', i, st.amount?.sec)}</div>`).join('')}</div>
         ${(c.notes || []).map(x => `<div class="hint" style="color:var(--text)">${esc(x)}</div>`).join('')}
         <div class="sec">Rounds</div>${lg.rounds.map((d, i) => `<div class="setrow ${d ? 'done' : ''}" style="grid-template-columns:1fr 48px"><b>Round ${i + 1} of ${n}</b><button class="setchk" data-pa="roundDone" data-pv="${i}">${ic('check', 22, 3)}</button></div>`).join('')}
         </div><div class="fbottom"><button class="btn block" data-pa="execDone">Done</button></div>`,
@@ -1193,6 +1194,64 @@
     lg.result = { rounds: lg.rounds.filter(Boolean).length }; saveAct(); o.redraw();
     if (lg.rounds[+i] && lg.rounds.some(x => !x) && c.rest) startRest(c.rest);
     if (lg.rounds.every(Boolean)) { lg.status = 'done'; saveAct(); }
+  };
+
+  // A work countdown for one timed movement or set. Finishing it does not log the set/round.
+  function stepTimerButton(action, i, sec) {
+    return sec > 0 ? `<button class="btn gray sm pg-step-timer" data-pa="${action}" data-pv="${i}">Start ${mmss(sec)}</button>` : '';
+  }
+  const remainingMs = st => st.end == null ? st.left : Math.max(0, st.end - Date.now());
+  function drawStepTimer(o) {
+    if (remainingMs(o.st) === 0) {
+      o.st.left = 0;
+      o.st.end = null;
+      clearInterval(o.tick);
+      wake(false);
+      o.redraw();
+      return;
+    }
+    o.box.querySelector('[data-step-clock]').textContent = mmss(Math.ceil(remainingMs(o.st) / 1000));
+  }
+  function beginStepTimer(o) {
+    o.st.end = Date.now() + o.st.left;
+    o.redraw();
+    clearInterval(o.tick);
+    o.tick = setInterval(() => drawStepTimer(o), 150);
+    wake(true);
+  }
+  function openStepTimer(name, sec) {
+    if (!Number.isFinite(sec) || sec <= 0) return;
+    stopRest();
+    const st = { end: null, left: sec * 1000 };
+    const o = openOv({
+      full: true, st,
+      render: () => {
+        const done = remainingMs(st) === 0, running = st.end != null && !done;
+        return `<div class="timer ${done ? 'done' : running ? 'work' : 'idle'}">
+          <div class="tb"><button data-pa="closeOv" aria-label="Close timer">${ic('close')}</button><span class="lab" role="status">${done ? 'Time’s up' : running ? 'Work interval' : 'Paused'}</span><span style="width:42px"></span></div>
+          <div class="mid"><div class="ex">${esc(name)}</div><div class="clock" role="timer" data-step-clock>${mmss(Math.ceil(remainingMs(st) / 1000))}</div></div>
+          <div class="ctl"><button data-pa="stepReset">Restart</button><button class="main" data-pa="${done ? 'closeOv' : 'stepPause'}">${done ? 'Done' : running ? 'Pause' : 'Resume'}</button></div></div>`;
+      },
+      onClose: o => { clearInterval(o.tick); wake(false); }
+    });
+    o.stepTimer = true;
+    o.durationMs = sec * 1000;
+    beginStepTimer(o);
+  }
+  A.stepPause = (v, el) => {
+    const o = ovOf(el);
+    if (o.st.end == null) { beginStepTimer(o); return; }
+    o.st.left = remainingMs(o.st); o.st.end = null;
+    clearInterval(o.tick); wake(false); o.redraw();
+  };
+  A.stepReset = (v, el) => { const o = ovOf(el); o.st.left = o.durationMs; beginStepTimer(o); };
+  A.setTimer = (i, el) => {
+    const o = ovOf(el), c = cardAt(o.k), s = logOf(o.k).sets[+i];
+    openStepTimer(c.steps[0].name, window.MHParse.parseTime(s.time, 's'));
+  };
+  A.roundStepTimer = (i, el) => {
+    const st = cardAt(ovOf(el).k).steps[+i];
+    openStepTimer(st.name, st.amount?.sec);
   };
 
   // ----- rest timer (from the clock, so it is right after the phone sleeps) -----
@@ -1297,7 +1356,7 @@
       else if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
     } catch (e) {}
   }
-  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && OV.some(o => o.timerK)) wake(true); });
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && OV.some(o => o.timerK || (o.stepTimer && o.st.end != null && remainingMs(o.st) > 0))) wake(true); });
   function timerView(k) {
     const c = cardAt(k), lg = logOf(k), segs = buildSegs(c);
     let tick = 0, lastI = -1;

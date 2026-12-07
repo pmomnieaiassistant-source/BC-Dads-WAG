@@ -173,3 +173,5 @@
 /* the app's toast shows above the program screens */
 #toast.toast { z-index: 500; }
 .pg .wcard { background: transparent; } .pg .wcard .act { background: var(--orange); border-radius: 16px; }
+
+.pg .pg-step-timer { white-space: nowrap; min-height: 44px; flex: none; }

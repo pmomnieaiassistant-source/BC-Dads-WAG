@@ -70,5 +70,22 @@ t('multi-session import', () => { const r = P.parse('# A\nSquat 5x5\n# B\nBench 
 t('unknown lines flagged not dropped', () => { const r = P.parse('## Main\nBench 5x5\n- ???'); assert.strictEqual(r.warnings.length, 1); assert.ok(r.sessions[0].phases[0].cards[0].notes.includes('???')); });
 t('session meta', () => { const s = P.parse('# X\ntags: kb, short\nnotes: easy day\n## A\nSwing 10x10').sessions[0]; assert.deepStrictEqual(s.tags, ['kb', 'short']); assert.deepStrictEqual(s.notes, ['easy day']); });
 
+t('warm-up list keeps each duration and regular reps', () => {
+  const r = P.parse('# Warm-up sample\n## Warm-up\n- 10 Air Squats\n- 30-second Jumping Jacks\n- Plank 30 seconds\n- 0:30 Fast Feet');
+  assert.deepStrictEqual(r.warnings, []);
+  const c = r.sessions[0].phases[0].cards[0];
+  assert.strictEqual(c.format, 'circuit');
+  assert.deepStrictEqual(c.steps.map(s => [s.name, s.amount?.sec || s.reps]), [
+    ['Air Squats', '10'], ['Jumping Jacks', 30], ['Plank', 30], ['Fast Feet', 30]
+  ]);
+});
+t('standalone holds and timed warm-up sets', () => {
+  const r = P.parse('## Warm-up\nShoulder Taps 30 seconds\nPlank\n- warm-up 30 seconds\n- 2 x 30 seconds');
+  assert.deepStrictEqual(r.warnings, []);
+  const [standalone, sets] = r.sessions[0].phases[0].cards;
+  assert.strictEqual(standalone.amount.sec, 30);
+  assert.deepStrictEqual(sets.steps[0].sets.map(s => [s.kind, s.amount.sec]), [['warmup', 30], ['work', 30], ['work', 30]]);
+});
+
 console.log(`${pass} passed, ${fail} failed`);
 process.exit(fail ? 1 : 0);
