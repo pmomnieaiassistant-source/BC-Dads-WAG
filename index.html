@@ -36,7 +36,38 @@ h1,h2,h3,p{margin:0}
 html,body{height:100vh;overflow:hidden}
 .app{max-width:560px;margin:0 auto;height:100vh;display:flex;flex-direction:column}
 header.top{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px solid #22262C;padding:calc(env(safe-area-inset-top) + 14px) 18px 12px;display:flex;justify-content:space-between;align-items:center;gap:12px}
-header.top h1{font-size:21px;font-weight:800;letter-spacing:-.3px}
+header.top h1{font-size:clamp(21px,6vw,27px);font-weight:850;letter-spacing:-.65px;line-height:1.1;color:var(--text)}
+header.top{padding:calc(env(safe-area-inset-top) + 9px) 17px 12px;background:radial-gradient(ellipse at 8% 0%,#b5913920,transparent 48%),linear-gradient(118deg,#191b1c,#101214 70%);border-bottom-color:#34342b;position:relative}
+header.top:after{content:"";position:absolute;bottom:0;left:18px;right:18px;height:1px;background:linear-gradient(90deg,#d3ae5b55,transparent 70%);pointer-events:none}
+.brand{display:flex;align-items:center;gap:14px;min-width:0;flex:1}
+.brand-mark{width:70px;height:56px;object-fit:contain;flex:none;filter:drop-shadow(0 2px 6px #d8b35b16)}
+.brand-copy{display:flex;flex-direction:column;gap:6px;min-width:0;border-left:1px solid #bda15e75;padding-left:14px}
+.brand-week{font-size:12px;letter-spacing:.025em;font-weight:600;color:#adb3b9;line-height:1.25}
+@media(max-width:340px){.brand-mark{width:57px;height:46px}.brand{gap:9px}.brand-copy{padding-left:10px}}
+.wo-start{position:relative;display:flex;align-items:center;justify-content:center;gap:12px;width:100%;min-height:61px;border:1px solid #dcff7b;border-radius:22px;background:linear-gradient(112deg,#d5fa6e,#b9eb32 65%,#b5e52f);color:#13180c;font-size:20px;font-weight:850;letter-spacing:-.35px;box-shadow:0 5px 22px #a5d42922;overflow:hidden}
+.wo-start:after{content:"";position:absolute;right:-4%;top:0;width:28%;height:100%;transform:skewX(-25deg);background:linear-gradient(90deg,transparent,#fff2);pointer-events:none}
+.wo-start .wo-play{width:34px;height:34px;display:grid;place-items:center;border-radius:50%;background:#151b0e;color:#c9f64c;flex:none}
+.wo-start .wo-go{position:absolute;right:17px;display:flex;align-items:center}
+.wo-section{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:12px 0 0}
+.wo-section h2{font-size:22px;font-weight:850;letter-spacing:-.45px}
+.wo-add{display:inline-flex;align-items:center;gap:5px;min-height:39px;border-radius:999px;border:1px solid #a5cb44;color:var(--lime);background:#c4ed2408;padding:0 13px;font-size:14px;font-weight:700}
+.wo-list{display:flex;flex-direction:column;gap:12px}
+.wo-session{position:relative;display:flex;flex-direction:column;text-align:left;gap:12px;width:100%;padding:16px;background:radial-gradient(ellipse at 100% 0%,#b0d54514,transparent 47%),linear-gradient(145deg,#202529,#15191d 70%);border:1px solid #3a4143;border-radius:19px;color:var(--text);overflow:hidden;box-shadow:0 4px 14px #0002}
+.wo-session:after{content:"";position:absolute;top:0;right:0;width:64px;height:64px;background:linear-gradient(135deg,transparent 60%,#b4e63b15);pointer-events:none}
+.wo-session-top{display:flex;align-items:flex-start;gap:12px}
+.wo-session-icon{display:grid;place-items:center;width:48px;height:48px;flex:none;color:var(--lime);background:radial-gradient(ellipse at 100% 100%,#b1dc4040,transparent 80%),linear-gradient(145deg,#333e24,#20271f);border:1px solid #69843b55;border-radius:14px}
+.wo-session-copy{flex:1;min-width:0;display:flex;flex-direction:column;gap:5px}
+.wo-session-title{font-size:16px;font-weight:800;line-height:1.25;letter-spacing:-.2px;overflow-wrap:anywhere}
+.wo-session-desc{font-size:13px;color:#adb7bf;line-height:1.45;overflow-wrap:anywhere}
+.wo-session-chev{align-self:center;color:#a2aab1;flex:none}
+.wo-meta{display:flex;align-items:center;flex-wrap:wrap;gap:6px;border-top:1px solid #ffffff0e;padding-top:11px}
+.wo-chip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:4px 8px;background:#ffffff05;border:1px solid #ffffff15;border-radius:999px;font-size:11px;font-weight:650;line-height:1.15;color:#e2e5e7}
+.wo-chip svg{color:var(--lime);flex:none}
+.wo-session:active,.wo-add:active{filter:brightness(1.14)}
+@media(max-width:340px){.wo-session{padding:12px}.wo-session-top{gap:8px}.wo-session-icon{width:39px;height:39px}.wo-chip{font-size:10px;padding:4px 6px}.wo-start{font-size:18px}}
+.sync-controls .btn{min-height:44px;font-size:14px;flex:1;padding:0 10px}
+.sync-controls .btn.spin{opacity:.7}
+
 .sub{font-size:13px;color:var(--dim)}
 main{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;overscroll-behavior-y:contain;padding:14px 14px 170px;display:flex;flex-direction:column;gap:12px}
 main>*{flex-shrink:0}
@@ -268,8 +299,7 @@ h2.h{font-size:18px}
 <body>
 <div class="app">
   <header class="top">
-    <div class="col" style="gap:1px"><h1>BC Dads WAG</h1><span class="sub" id="hdrSub">Loading...</span><span class="sub" id="hdrSync" style="font-size:12px"></span></div>
-    <div class="row" style="gap:8px;flex:none"><button class="pill" id="syncBtn" data-a="syncNow" aria-label="Sync WHOOP now">Sync</button><button class="pill" id="refreshBtn" data-a="refresh" aria-label="Refresh">Refresh</button></div>
+    <div class="brand"><img class="brand-mark" src="gasson-hall.svg" alt=""><div class="brand-copy"><h1>BC Dads WAG</h1><span class="brand-week" id="hdrSub">Loading...</span></div></div>
   </header>
   <div id="ptr" aria-hidden="true"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></div>
   <main id="view"><div class="empty">Loading...</div></main>
@@ -656,11 +686,16 @@ h2.h{font-size:18px}
   function setBusy(d, lock) {
     spinCount = Math.max(0, spinCount + d); if (lock) lockCount = Math.max(0, lockCount + d);
     ui.busy = lockCount > 0;
-    document.getElementById('refreshBtn').className = 'pill' + (spinCount ? ' spin' : ''); document.getElementById('syncBtn').className = 'pill' + (spinCount ? ' spin' : '');
+    updateSyncControls();
+  }
+  function updateSyncControls(){
+    var sync=document.getElementById('syncBtn'),refresh=document.getElementById('refreshBtn');
+    if(sync){sync.disabled=!!(ui.syncing||ui.refreshing||ui.busy);sync.classList.toggle('spin',!!ui.syncing);sync.textContent=ui.syncing?'Syncing…':'Sync WHOOP';}
+    if(refresh){refresh.disabled=!!(ui.syncing||ui.refreshing||ui.busy);refresh.classList.toggle('spin',!!ui.refreshing);refresh.textContent=ui.refreshing?'Refreshing…':'Refresh app';}
   }
   function typing() { var a = document.activeElement; return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')); }
   function refresh(quiet) {
-    return api('state', {}, quiet).then(function (j) { if (j && j.state && !(typing() || (quiet && ui.stack.length))) render(); if(j && j.state && window.WAGProg) WAGProg.refreshVisible(); });
+    return api('state', {}, quiet).then(function (j) { if (j && j.state && !(typing() || (quiet && ui.stack.length))) render(); if(j && j.state && window.WAGProg) WAGProg.refreshVisible(); return j; });
   }
   function done(j) { if (j) render(); }
 
@@ -1743,10 +1778,19 @@ h2.h{font-size:18px}
     return '<section class="card col" style="gap:10px"><div class="row between"><b>Easy mode</b><button class="pill' + (on ? ' lime' : '') + '" data-a="easyToggle" aria-pressed="' + on + '">' + (on ? 'On' : 'Off') + '</button></div>' +
       '<p class="sub">When you open the app, one big button logs a 30 minute easy workout for today. Handy if you used to just text it in.</p></section>';
   }
+  function syncSettingsCard(){
+    var w={connected:'Connected',reconnect:'Reconnect needed',none:'Not connected'}[S.me.whoop]||'Not connected';
+    var last=S.lastSync?(ago(S.lastSync)==='now'?'Just now':ago(S.lastSync)+' ago'):'Not available';
+    return '<section class="card col" style="gap:12px"><div class="row between"><b>Sync &amp; refresh</b><span class="sub">WHOOP</span></div>'+
+      '<div class="row between"><span class="sub">Your connection</span><b class="'+(S.me.whoop==='connected'?'pos':S.me.whoop==='reconnect'?'neg':'')+'">'+w+'</b></div>'+
+      '<div class="row between"><span class="sub">Last WHOOP sync</span><b style="font-size:13px">'+esc(last)+'</b></div>'+
+      '<div class="row sync-controls" style="gap:8px"><button id="syncBtn" class="btn ghost" data-a="syncNow">Sync WHOOP</button><button id="refreshBtn" class="btn ghost" data-a="refresh">Refresh app</button></div>'+
+      '<button class="link" data-a="connections">Manage connections</button></section>';
+  }
   function appSetSheet() {
     var A = ui.adm, nf = A ? A.feedback.length : 0, tag = '<span class="tag">ADMIN</span>';
     function item(a, title, sub) { return '<button data-a="' + a + '"><span class="col grow" style="gap:2px"><b>' + title + '</b><span class="sub" style="font-size:13px">' + sub + '</span></span>' + tag + CHEV + '</button>'; }
- var h = easyRow() + pushCard() + '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
+ var h = syncSettingsCard() + easyRow() + pushCard() + '<section class="card col" style="gap:8px"><b>Put this app on your home screen</b><p class="sub"><b>iPhone:</b> open your personal link in Safari, tap Share, then "Add to Home Screen".<br><b>Android:</b> open it in Chrome, tap the menu, then "Add to Home screen".</p></section>';
     if (S.me.admin) h += '<div class="lab" style="margin-top:6px">Admin settings</div><div class="list amenu">' +
       item('adminSettings', 'Rules and people', 'Rules, weeks off, people, Venmo') +
       item('adminUsage', 'Usage', 'Who uses the app, who never has, who went back to texting, how often') +
@@ -1764,7 +1808,7 @@ h2.h{font-size:18px}
     var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
     h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';
     if (window.WAGProg) h += WAGProg.meBoxes();
-    h += '<button class="card row between" data-a="appSettings" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Settings</b><span class="sub" style="font-size:13px">Notifications, home screen' + (S.me.admin ? ', admin' : '') + '</span></span><span class="sub">\u203a</span></button>';
+    h += '<button class="card row between" data-a="appSettings" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Settings</b><span class="sub" style="font-size:13px">Sync, notifications, home screen' + (S.me.admin ? ', admin' : '') + '</span></span><span class="sub">\u203a</span></button>';
     if ((S.updates || []).length) h += '<p style="text-align:center"><button class="link" data-a="newsAll">What\'s new</button></p>';
     h += '<p style="text-align:center"><button class="link" data-a="feedback">Talk shit and make this app better</button></p>';
     // One version number: the app's version, then the tracker script's (e.g. 7.6.7.6).
@@ -2114,6 +2158,7 @@ h2.h{font-size:18px}
     el.innerHTML = t.t === 'pow' ? powSheet() : t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (t.t === 'avatarCrop') bindAvatarCrop();
+    if (t.t === 'appset') updateSyncControls();
     if (y) document.getElementById('sheetBody').scrollTop = y;
   }
   function sheetKey(t) { return t.t + ':' + (t.pid || '') + ':' + (t.id || '') + ':' + (t.week || ''); }
@@ -2130,7 +2175,7 @@ h2.h{font-size:18px}
     closeStackPopup();
     if (!S) return;
     document.getElementById('hdrSub').textContent = S.week.label;
-    document.getElementById('hdrSync').textContent = S.lastSync ? 'WHOOP synced ' + (ago(S.lastSync) === 'now' ? 'just now' : ago(S.lastSync) + ' ago') : '';
+
     var nav = document.getElementById('tabs');
     nav.style.display = 'block';
     nav.firstElementChild.innerHTML = TABS.map(function (t) { return '<button class="' + (ui.tab === t[0] ? 'on' : '') + '" data-a="tab" data-id="' + t[0] + '"' + (ui.tab === t[0] ? ' aria-current="page"' : '') + '>' + t[2] + t[1] + '</button>'; }).join('');
@@ -2197,10 +2242,17 @@ h2.h{font-size:18px}
       if (!canEditAvatar(pid) || !confirm('Remove this profile picture and restore initials?')) return;
       api('profilePhotoSave',{pid:pid,remove:true}).then(function(j) { if (j) { render(); toast('Picture removed.'); } });
     },
-    refresh: function () { refresh(false); },
+    refresh: function () {
+      if(ui.refreshing||ui.syncing||ui.busy)return;
+      ui.refreshing=true;updateSyncControls();
+      refresh(false).then(function(j){
+        if(j&&window.WAGProg&&(S.me.sessions||S.me.prog))return WAGProg.refreshLibrary();
+      }).finally(function(){ui.refreshing=false;updateSyncControls();});
+    },
     syncNow: function () {
-      var b = document.getElementById('syncBtn'); b.textContent = 'Syncing';
-      api('syncNow', {}).then(function (j) { b.textContent = 'Sync'; if (j) render(); });
+      if(ui.syncing||ui.refreshing||ui.busy)return;
+      ui.syncing=true;updateSyncControls();
+      api('syncNow', {}).then(function(j){if(j)render();}).finally(function(){ui.syncing=false;updateSyncControls();});
     },
     saveKey: function () { var v = val('keyInput'); if (!v) return; var m = v.match(/[?&]k=([^&\s]+)/), next = m ? m[1] : v; if (next !== KEY) { S = null; closeAll(); ui.profiles = {}; photoState = null; photoKey = ''; photoPending = null; lsSet(PHOTO_CACHE,''); lsSet('bcd_state',''); } KEY = next; lsSet('bcd_key', KEY); start(); },
     tab: function (id) { if (id === 'bets') { id = 'tracker'; ui.trSeg = 'ledger'; } ui.tab = id; ui.lastPaid = null; closeAll(); render(); view.scrollTop = 0; },

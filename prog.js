@@ -1996,16 +1996,36 @@
   A.woResume = () => openActive();
   A.woStart = id => startWorkout({ sessionId: id });
 
-  // The Workout tab: a workout in progress (or today's plan, Planner users only), Work out now, then the session library.
+  // Workout landing page cards use shared session metadata, not hard-coded summaries.
+  const WO_ICONS={
+    kettlebell:'<path d="M8 8V6a4 4 0 0 1 8 0v2"/><path d="M12 8a7 7 0 0 1 7 7v2a3 3 0 0 1-3 3H8a3 3 0 0 1-3-3v-2a7 7 0 0 1 7-7z"/>',
+    dumbbell:'<path d="M6 7v10m12-10v10M3 10v4m18-4v4M6 12h12"/>',
+    mobility:'<path d="M12 3a2 2 0 1 0 0 4 2 2 0 0 0 0-4ZM4 11l8-2 8 2m-8-2v6m0 0-5 6m5-6 5 6"/>',
+    cardio:'<path d="M3 12h4l3-7 4 14 3-7h4"/>',
+    clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+    bars:'<path d="M5 19v-5m5 5v-9m5 9V6m5 13V3"/>',
+    bolt:'<path d="m13 2-8 12h6l-1 8 9-12h-6z"/>'
+  };
+  function woIcon(n,size=20){return '<svg width="'+size+'" height="'+size+'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'+WO_ICONS[n]+'</svg>';}
+  function workoutCardIcon(s){
+    const labels=[s.name,s.category].concat(s.equipment||[],s.tags||[]).join(' ').toLowerCase();
+    return /kettlebell|\bkb\b/.test(labels)?'kettlebell':/mobility|stretch|yoga/.test(labels)?'mobility':/cardio|running|cycling|rowing/.test(labels)?'cardio':'dumbbell';
+  }
+  function workoutSessionCard(x){
+    const s=x.s,ps=parsed(s),m=minsOf(s,ps),difficulty=Number(s.difficulty),intensity=String(s.intensity||'').trim();
+    const chip=(icon,label)=>'<span class="wo-chip">'+woIcon(icon,15)+esc(label)+'</span>';
+    return '<button class="wo-session" data-pa="sesOpen" data-pv="'+esc(x.v)+'"><span class="wo-session-top"><span class="wo-session-icon">'+woIcon(workoutCardIcon(s),30)+'</span><span class="wo-session-copy"><span class="wo-session-title">'+esc(s.name)+'</span><span class="wo-session-desc">'+esc(summaryOf(s,ps))+'</span></span><span class="wo-session-chev">'+ic('chev',19)+'</span></span><span class="wo-meta">'+(m>0?chip('clock','~'+Math.round(m)+' min'):'')+(difficulty>=1&&difficulty<=5?chip('bars','Difficulty '+difficulty+'/5'):'')+(intensity?chip('bolt',cap1(intensity)):'')+'</span></button>';
+  }
+  // The Workout tab: a workout in progress (or today's plan, Planner users only), Start workout, then the session library.
   function workoutTab() {
     if (!LOADED) load();
     let h = feedCard();
-    if (!ACT) h += `<button class="btn" data-pa="woNow" style="width:100%;min-height:64px;font-size:20px">Work out now</button>`;
-    h += `<div class="row between" style="margin-top:10px"><h2 class="h">Sessions</h2><button class="pill lime" data-pa="sesImport">+ Add session</button></div>`;
+    if (!ACT) h += '<button class="wo-start" data-pa="woNow"><span class="wo-play">'+ic('play',18)+'</span>Start Workout<span class="wo-go">'+ic('chev',21)+'</span></button>';
+    h += '<div class="wo-section"><h2>Sessions</h2><button class="wo-add" data-pa="sesImport">'+ic('plus',17)+'Add session</button></div>';
     if (!LOADED) return h + '<div class="empty">Loading sessions...</div>';
     const list = library('');
     if (!list.length) return h + '<div class="card"><b>No sessions yet</b><p class="sub">Add one: paste a workout in any form and it gets set up for you.</p></div>';
-    return h + '<div class="col" style="gap:10px">' + list.map(x => `<button class="card row between" data-pa="sesOpen" data-pv="${esc(x.v)}" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:2px"><b>${esc(x.s.name)}</b><span class="sub" style="font-size:13px">${sesMeta(x.s)}</span></span><span class="sub" aria-hidden="true">›</span></button>`).join('') + '</div>';
+    return h + '<div class="wo-list">' + list.map(workoutSessionCard).join('') + '</div>';
   }
   A.woNow = () => startPicker();
 
@@ -2044,6 +2064,7 @@
   window.WAGProg = {
     init() { if (!LOADED) load(); },
     open: openProgram, openSessions, startPicker, meBoxes, feedCard, workoutTab, openFeedSession, refreshVisible, workoutDeleted,
+    refreshLibrary: () => load(),
     active: () => !!ACT
   };
 })();
