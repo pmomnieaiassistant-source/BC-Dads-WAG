@@ -149,7 +149,7 @@
 
   // Shared exercise catalog; image bytes only arrive when opening an individual guide.
   let EX_INDEX=[], EX_LOADED=false, EX_LOADING=null, EX_CHAIN=Promise.resolve();
-  const EX_CARDS=new Map();
+  const EX_CARDS=new Map(), EX_PENDING=new Map();
   const exKey=x=>String(x||'').toLowerCase().normalize('NFKD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim().replace(/\s+/g,' ');
   function exLookup(name) {
     const k=exKey(name);
@@ -206,11 +206,15 @@
     });
     return EX_CHAIN;
   }
-  function guideBtn(name) {
+  function exerciseRef(name,refs){
     if(!name||/^(rest|recover|recovery|break|complex)$/i.test(name))return '';
-    const hit=exLookup(name), key=exKey(name);
+    const key=exKey(name),hit=exLookup(name);
+    if(refs&&refs[key])return refs[key];
     const saved=S.Sessions.concat(SHARED).find(x=>x.exerciseRefs&&x.exerciseRefs[key]);
-    const ref=hit?hit.id:saved?saved.exerciseRefs[key]:name;
+    return hit?hit.id:saved?saved.exerciseRefs[key]:name;
+  }
+  function guideBtn(name) {
+    const ref=exerciseRef(name);if(!ref)return '';
     return '<button class="ex-help" data-pa="exGuide" data-pv="'+esc(ref)+'" aria-label="How to do '+esc(name)+'" title="Exercise guide">?</button>';
   }
   function stepGuide(st){return st.parts&&st.parts.length?st.parts.map(p=>guideBtn(p.name)).join(''):guideBtn(st.name);}
@@ -254,17 +258,31 @@
     EX_CARDS.set(j.card.id,entry);EX_CARDS.set(o.ex.name,entry);
     if(OV.includes(o))o.redraw();
   }
+  function validGuideImage(image){return typeof image==='string'&&/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/.test(image)?image:'';}
+  // Same promise/cache for automatic previews and manually opened guides.
+  function requestGuide(key,force=false){
+    if(!key)return Promise.resolve(null);
+    if(!force&&EX_CARDS.has(key))return Promise.resolve(EX_CARDS.get(key));
+    if(EX_PENDING.has(key))return EX_PENDING.get(key);
+    const job=Promise.resolve().then(()=>W().api('progExerciseCard',{name:key},true)).then(j=>{
+      if(!j||!j.card)return null;
+      const entry={card:j.card,image:validGuideImage(j.image)};
+      EX_CARDS.set(key,entry);EX_CARDS.set(j.card.id,entry);
+      return entry;
+    }).catch(()=>null).finally(()=>{if(EX_PENDING.get(key)===job)EX_PENDING.delete(key);});
+    EX_PENDING.set(key,job);return job;
+  }
   async function fetchGuide(o,force=false){
     const st=o.ex,hit=exLookup(st.name),key=hit?hit.id:st.name;
     if(!force&&EX_CARDS.has(key)){Object.assign(st,EX_CARDS.get(key),{error:''});if(OV.includes(o))o.redraw();return;}
     st.error='';st.card=null;if(OV.includes(o))o.redraw();
-    const j=await W().api('progExerciseCard',{name:key},true);
+    const j=await requestGuide(key,force);
     if(!OV.includes(o))return;
     if(!j||!j.card){st.error='Guide unavailable. Check your connection or exercise backend.';o.redraw();return;}
     rememberGuide(o,j);
   }
   function openExerciseGuide(name){
-    const st={name,card:null,image:'',error:''},o=openOv({render:()=>exerciseGuideHtml(st)});
+    const st={name,card:null,image:'',error:''},o=openOv({kind:'exercise-guide-sheet',render:()=>exerciseGuideHtml(st)});
     o.ex=st;fetchGuide(o);
   }
   function pickGuideImage(){
@@ -1223,7 +1241,7 @@
     loadExerciseIndex().catch(()=>{});
     const s = sessionId ? sesById(sessionId) : null;
     const p = snap || (s ? JSON.parse(JSON.stringify(parsed(s))) : { phases: [], notes: [] });
-    ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, log: {}, notes: '' };
+    ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, exerciseRefs: s&&s.exerciseRefs?Object.assign({},s.exerciseRefs):{}, log: {}, notes: '' };
     if(window.WAGGuide&&allCards(p).length){ACT.guide={block:0,mode:'work',pausedMs:0,endAt:null};guideBeginBlock(0,Date.now(),true);}
     saveAct(); openActive();
   }
@@ -1368,6 +1386,58 @@
     if(guideCanBonus(guideBlock(),guideEntry(),g))return 'Bonus round or continue';
     const x=guideCards()[g.block+1];return x?cardTitle(x.c):'Workout summary';
   }
+  // Preview the actual movement (not the name of a circuit or a rest interval).
+  function guidePreviewTargets(run){
+    if(!run||!run.plan)return {upcoming:false,names:[],next:[]};
+    const segments=run.plan.segments||[],q=segments[run.step];
+    const namesOf=s=>{
+      if(!s||s.kind!=='work')return [];
+      const names=[];
+      function visit(st){if(st.parts&&st.parts.length)st.parts.forEach(visit);else if(st.name&&!/^(rest|recover|recovery|break|complex)$/i.test(st.name))names.push(st.name);}
+      (s.steps||[]).forEach(visit);
+      if(!names.length&&!s.grouped&&!(s.steps||[]).length&&s.name&&!/^(rest|recover|recovery|break|complex)$/i.test(s.name))names.push(s.name);
+      return [...new Set(names)];
+    };
+    if(!q)return {upcoming:false,names:[],next:[]};
+    const upcoming=run.early||q.kind!=='work'||!namesOf(q).length;
+    let i=run.step,names=upcoming?[]:namesOf(q);
+    while(!names.length&&++i<segments.length)names=namesOf(segments[i]);
+    let next=[];
+    for(let j=i+1;j<segments.length;j++){next=namesOf(segments[j]).filter(n=>!names.includes(n));if(next.length)break;}
+    return {upcoming,names,next};
+  }
+  function guideInlineMarkup(preview){
+    if(!preview.names.length)return '';
+    return '<div class="guide-inline" aria-label="'+(preview.upcoming?'Upcoming exercise guides':'Current exercise guides')+'"><div class="guide-inline-label"><span>'+ (preview.upcoming?'UP NEXT · FORM GUIDE':'FORM GUIDE')+'</span><span>Tap to enlarge'+(preview.names.length>1?' · Swipe for more':'')+'</span></div><div class="guide-inline-cards">'+preview.names.map(name=>'<button type="button" class="guide-inline-card" data-pa="exGuide" data-pv="'+esc(exerciseRef(name,ACT.exerciseRefs))+'" data-guide-name="'+esc(name)+'" aria-label="Enlarge '+esc(name)+' exercise guide"><span class="guide-inline-fallback">'+esc(name)+'<small>Loading guide…</small></span></button>').join('')+'</div></div>';
+  }
+  function paintInlineGuide(node,name,entry){
+    if(!node.isConnected)return;
+    const x=entry&&entry.card,image=entry&&validGuideImage(entry.image);
+    node.innerHTML=image?'<img alt="'+esc(name)+' technique card" src="'+esc(image)+'" decoding="async">':x?(exerciseDiagram(x.illustration)||'<span class="guide-inline-fallback">'+esc(x.name||name)+'<small>'+esc((x.cues||[])[0]||x.description||'Tap for exercise details')+'</small></span>'):'<span class="guide-inline-fallback">'+esc(name)+'<small>Tap for exercise details</small></span>';
+  }
+  async function bindInlineGuides(o,preview){
+    const nodes=Array.from(o.box.querySelectorAll('[data-guide-name]'));
+    if(!nodes.length)return;
+    const active=ACT;
+    // Only automatically request known library entries. Never trigger AI creation from the clock.
+    if(!EX_LOADED)try{await loadExerciseIndex();}catch(e){}
+    if(ACT!==active||!nodes.some(n=>n.isConnected))return;
+    const ref=name=>{const id=exerciseRef(name,active.exerciseRefs),hit=exLookup(id);return hit?hit.id:/^ex_[a-z0-9-]+$/i.test(id)?id:'';};
+    const jobs=nodes.map(node=>{
+      const name=node.dataset.guideName,key=ref(name);
+      if(key)node.dataset.pv=key;
+      return {node,name,key};
+    });
+    // Current card first, then the next unique movement. Repeat rounds hit the shared cache.
+    for(const {node,name,key} of jobs){
+      if(ACT!==active||!node.isConnected)return;
+      const entry=key?await requestGuide(key):null;
+      if(ACT===active&&node.isConnected)paintInlineGuide(node,name,entry);
+    }
+    if(ACT!==active||!nodes.some(n=>n.isConnected))return;
+    const next=preview.next.map(ref).find(k=>k&&!EX_CARDS.has(k)&&!EX_PENDING.has(k));
+    if(next)requestGuide(next);
+  }
   function guideRingProgress(p){
     if(p.done||p.remaining==null||!p.segment.dur)return 0;
     return Math.max(0,Math.min(100,p.remaining/(p.segment.dur*1000)*100));
@@ -1394,14 +1464,15 @@
     const name=early?'Rest':q.name,set=q.set!=null&&lg.sets?lg.sets[q.set]:null;
     const det=[q.reps?q.reps+' reps':'',q.target,q.desc,q.load?loadText(q.load,q.name):''].filter(Boolean).join(' · ');
     const confirm=q.kind==='work'&&!early&&(q.dur==null||q.earlyRest||q.manualFinish);
-    const paused=run.pausedAt!=null;
-    return '<div class="timer '+kind+' guide-screen">'+topbar(b.phase+' · '+(g.block+1)+'/'+cards.length,true)+'<div class="guide-phase">'+esc(FMT[b.c.format]||b.c.format)+(paused?' · Paused':'')+'</div>'+
+    const paused=run.pausedAt!=null,preview=guidePreviewTargets(run);
+    return '<div class="timer '+kind+' guide-screen'+(preview.names.length?' has-inline-guide':'')+'">'+topbar(b.phase+' · '+(g.block+1)+'/'+cards.length,true)+'<div class="guide-phase">'+esc(FMT[b.c.format]||b.c.format)+(paused?' · Paused':'')+'</div>'+
       '<div class="mid"><div class="ex">'+esc(name)+(q.kind==='work'&&!early&&!q.grouped?guideBtn(q.name):'')+'</div>'+
       (q.side&&!early?'<div class="guide-side '+(switching?'switch':'')+'" id="pgGuideSide">'+(switching?'SWITCH · ':'')+esc(q.side.toUpperCase())+' SIDE</div>':'')+
       (!early&&det?'<div class="det">'+esc(det)+'</div>':'')+
       (!early&&q.grouped?'<div class="steps">'+(q.steps||[]).map(st=>esc(stepText(st))+' '+stepGuide(st)).join('<br>')+'</div>':'')+
       (!early&&q.scheme?'<div class="det">Reps: '+esc(q.scheme.join(' – '))+'</div>':'')+
       '<div class="guide-dial'+(p.remaining==null?' countup':'')+'"><svg class="guide-ring" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="111" class="guide-ring-track"/><circle cx="120" cy="120" r="111" pathLength="100" stroke-dasharray="100" stroke-dashoffset="'+(100-guideRingProgress(p))+'" id="pgGuideRing" class="guide-ring-progress"/></svg><div class="guide-dial-content"><div class="clock" id="pgGuideClock">'+clock+'</div><div class="guide-clocklabel">'+(paused?'PAUSED':p.remaining==null?'ELAPSED':early?'REST UNTIL NEXT INTERVAL':'REMAINING')+'</div></div></div>'+
+      guideInlineMarkup(preview)+
       (!early&&q.counter?'<div class="counter"><button data-pa="guideCounter" data-pv="-1">−</button><div><b>'+run.counter+'</b><div class="small">rounds'+(q.roundGoal?' / '+q.roundGoal:'')+'</div></div><button data-pa="guideCounter" data-pv="1">+</button></div>':'')+
       (!early&&set&&q.kind==='work'?'<div class="guide-setinput">'+(!set.time?'<label>Actual reps<input inputmode="numeric" id="pgGuideReps" value="'+esc(set.reps)+'"></label>':'')+'<label>Weight ('+esc(set.unit||UNIT())+')<input inputmode="decimal" id="pgGuideLoad" value="'+esc(set.load)+'" placeholder="'+esc(set.plan||'Optional')+'"></label></div>':'')+
       (!early&&q.notes&&q.notes.length?'<div class="guide-notes">'+q.notes.map(n=>esc(n)).join(' · ')+'</div>':'')+
@@ -1415,6 +1486,7 @@
   function guideBind(o){
     const lg=guideEntry(),g=ACT&&ACT.guide;if(!lg||!g||!g.run||g.mode!=='work')return;
     const q=g.run.plan.segments[g.run.step],set=q&&q.set!=null&&lg.sets&&lg.sets[q.set];
+    bindInlineGuides(o,guidePreviewTargets(g.run)).catch(()=>{});
     if(set){const reps=o.box.querySelector('#pgGuideReps'),load=o.box.querySelector('#pgGuideLoad');
       if(reps)reps.oninput=()=>{set.reps=reps.value.slice(0,12);saveAct();};
       if(load)load.oninput=()=>{set.load=load.value.slice(0,20);saveAct();};}

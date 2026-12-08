@@ -307,3 +307,23 @@
 .pg .guide-screen .guide-review{border:1px solid #354047;border-radius:15px;background:#ffffff06;padding:8px 12px;width:100%}
 @media(max-height:670px){.pg .guide-dial{width:min(54vw,195px)}.pg .guide-screen .clock{font-size:clamp(48px,17vw,76px)}.pg .guide-screen .mid{gap:5px}.pg .guide-screen .guide-gridscroll{max-height:90px}}
 @media(prefers-reduced-motion:reduce){.pg .guide-ring-progress,.pg .guide-dialog .pg-sheet,.pg .guide-menu .pg-sheet{transition:none}}
+
+/* Always-visible form reference, independent of timer updates. Keep controls below it. */
+.pg .guide-screen.has-inline-guide .mid{flex:1 1 auto;min-height:0;overflow-y:auto;justify-content:safe center;gap:6px;padding:2px 0;scrollbar-width:thin}
+.pg .guide-screen.has-inline-guide .ex{font-size:clamp(21px,6vw,32px)}
+.pg .guide-screen.has-inline-guide .guide-dial{width:min(39vw,164px,20dvh);margin:1px auto;min-width:102px}
+.pg .guide-screen.has-inline-guide .clock{font-size:clamp(38px,12vw,62px)}
+.pg .guide-screen.has-inline-guide .guide-clocklabel{font-size:9px}
+.pg .guide-inline{width:100%;flex:none;max-width:400px;margin:0 auto}
+.pg .guide-inline-label{display:flex;justify-content:space-between;align-items:center;gap:6px;font-size:10px;letter-spacing:.08em;color:var(--guide-accent);font-weight:800;margin:0 3px 5px}
+.pg .guide-inline-label span:last-child{font-size:10px;letter-spacing:0;color:#9ca8af;font-weight:500}
+.pg .guide-inline-cards{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:thin}
+.pg .guide-inline-card{display:flex;align-items:center;justify-content:center;flex:0 0 100%;scroll-snap-align:start;min-width:0;height:clamp(116px,30dvh,245px);background:#f7f5ed;border:1px solid #c8ccbe;border-radius:14px;overflow:hidden;color:#202620;padding:0;touch-action:manipulation}
+.pg .guide-inline-card img,.pg .guide-inline-card svg.ex-diagram{display:block;max-width:100%;max-height:100%;height:100%;width:100%;object-fit:contain;margin:0;border-radius:0;background:transparent}
+.pg .guide-inline-fallback{font-size:16px;font-weight:800;padding:12px;display:flex;flex-direction:column;gap:8px;line-height:1.3}
+.pg .guide-inline-fallback small{font-size:12px;font-weight:500;color:#50584d}
+.pg .guide-screen.has-inline-guide .guide-gridscroll{max-height:min(96px,11dvh)}
+.pg .guide-screen.has-inline-guide .guide-gridwrap{padding:9px 10px}
+.pg .guide-screen.has-inline-guide .guide-upnext{padding:7px 12px}
+.pg .exercise-guide-sheet .ex-image{max-height:min(58dvh,520px);object-fit:contain}
+@media(max-height:680px){.pg .guide-inline-card{height:clamp(105px,25dvh,185px)}.pg .guide-screen.has-inline-guide .guide-dial{width:min(35vw,140px,19dvh)}.pg .guide-screen.has-inline-guide .clock{font-size:clamp(34px,10vw,52px)}}

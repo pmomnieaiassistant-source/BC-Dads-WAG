@@ -1,0 +1,21 @@
+// node tests/inline-guides.test.js
+const assert=require('assert'),fs=require('fs'),p=fs.readFileSync(__dirname+'/../prog.js','utf8');
+const code=p.slice(p.indexOf('  function guidePreviewTargets('),p.indexOf('  function guideInlineMarkup('));
+const preview=new Function(code+';return guidePreviewTargets;')();
+const work=name=>({kind:'work',name,steps:[{name}]}),rest={kind:'rest',name:'Rest',steps:[]},prep={kind:'prep',name:'Get ready',steps:[]};
+const segments=[prep,work('Goblet Squat'),work('Goblet Squat'),rest,work('Single-Arm Kettlebell Row'),work('Recovery'),work('Plank')];
+const state=(step,early=false)=>({step,early,plan:{segments}});
+assert.deepStrictEqual(preview(state(0)),{upcoming:true,names:['Goblet Squat'],next:['Single-Arm Kettlebell Row']});
+assert.deepStrictEqual(preview(state(1)),{upcoming:false,names:['Goblet Squat'],next:['Single-Arm Kettlebell Row']});
+assert.deepStrictEqual(preview(state(3)),{upcoming:true,names:['Single-Arm Kettlebell Row'],next:['Plank']});
+assert.deepStrictEqual(preview(state(4,true)),{upcoming:true,names:['Plank'],next:[]});
+assert.deepStrictEqual(preview(state(5)),{upcoming:true,names:['Plank'],next:[]});
+assert.deepStrictEqual(preview(state(6)),{upcoming:false,names:['Plank'],next:[]});
+assert.deepStrictEqual(preview({step:0,plan:{segments:[{kind:'work',grouped:true,name:'Circuit',steps:[{name:'Complex',parts:[{name:'Clean'},{name:'Press'}]}]}]}}).names,['Clean','Press']);
+assert.deepStrictEqual(preview({step:0,plan:{segments:[rest]}}).names,[]);
+assert.deepStrictEqual(preview(null).names,[]);
+assert(p.includes('guideInlineMarkup(preview)+'));
+assert(p.includes('bindInlineGuides(o,guidePreviewTargets(g.run))'));
+assert(p.includes('if(EX_PENDING.has(key))return EX_PENDING.get(key)'));
+assert(p.includes('if(ACT===active&&node.isConnected)paintInlineGuide'));
+console.log('Inline guide checks passed');
