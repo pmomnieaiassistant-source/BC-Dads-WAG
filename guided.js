@@ -99,6 +99,19 @@
     if(!segments.length)grouped(c.title||'Workout',steps,null,0,0,{manualFinish:true});
     return {segments,cells,cols,repeatable,format};
   }
+  // Bonus rounds are for repeatable resistance work, not preparatory or recovery phases.
+  function bonusEligible(phase,card){
+    const label=String(phase||'').toLowerCase().replace(/[-_]/g,' ');
+    if(/\bwarm\s*up\b|\bcool\s*down\b|\bactivation\b|\bmobility\b|\bstretch(?:ing)?\b|\brecovery\b|\bprep(?:aration)?\b/.test(label))return false;
+    if(/\bstrength\b|\bresistance\b|\bhypertrophy\b|\bweights?\b|\bpower\b/.test(label))return true;
+    const steps=(card&&card.steps)||[];
+    const strength=/\b(?:kettlebell|kb|dumbbell|db|barbell|deadlift|squat|lunge|press|pull[ -]?up|push[ -]?up|chin[ -]?up|swing|clean|snatch|thruster|dip|curl|sit[ -]?up|plank|suitcase|farmer|carry|triceps|leg raise|hip thrust|good morning)\b/i;
+    return steps.some(s=>[s].concat(s.parts||[]).some(m=>{
+      const n=String(m.name||'');
+      return !/\bstretch\b|\bmobility\b|\browing machine\b|\bcal row\b|\brower\b/i.test(n)&&
+        (strength.test(n)||/\b(?:lb|kg|bw|tm)\b/i.test(String(m.load&&m.load.raw||'')));
+    }));
+  }
   function elapsed(g,now){return Math.max(0,(g.pausedAt!=null?g.pausedAt:now)-g.at);}
   function position(g,now){
     const s=g.plan.segments[g.step];if(!s)return {done:true};
@@ -125,6 +138,6 @@
     return event;
   }
   function pause(g,now){if(g.pausedAt==null)g.pausedAt=now;else{g.at+=now-g.pausedAt;g.pausedAt=null;}}
-  const api={compile,cycle,slotSteps,position,begin,advance,pause};
+  const api={compile,cycle,slotSteps,position,begin,advance,pause,bonusEligible};
   if(typeof module!=='undefined'&&module.exports)module.exports=api;else root.WAGGuide=api;
 })(typeof window!=='undefined'?window:this);

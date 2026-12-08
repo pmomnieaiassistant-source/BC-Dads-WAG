@@ -26,4 +26,15 @@ const manual=G.begin(G.compile({format:'circuit',rounds:2,rest:20,steps:[{name:'
 assert.strictEqual(G.advance(manual,99999,'timer'),null);
 G.advance(manual,10000,'complete');assert.strictEqual(manual.step,1);
 assert(!G.compile({format:'emom',rounds:5,every:60,steps:[{slot:1,name:'A'},{slot:2,name:'B'}]}).repeatable);
-console.log('Guided timer tests passed');
+const strengthCard={format:'intervals',steps:[{name:'Kettlebell Swing'},{name:'Goblet Squat'}]};
+assert(G.bonusEligible('Strength',strengthCard));
+assert(G.bonusEligible('Main Workout',strengthCard));
+assert(!G.bonusEligible('Warm-up',strengthCard));
+assert(!G.bonusEligible('Warmup',strengthCard));
+assert(!G.bonusEligible('Cool-down',strengthCard));
+assert(!G.bonusEligible('Cooldown',strengthCard));
+assert(!G.bonusEligible('Mobility',strengthCard));
+assert(!G.bonusEligible('Conditioning',{steps:[{name:'Running'},{name:'Jumping Jack'}]}));
+assert(!G.bonusEligible('Main Workout',{steps:[{name:'Hamstring Stretch'}]}));
+assert(G.bonusEligible('Main Workout',{steps:[{name:'Single-Arm Kettlebell Row'}]}));
+console.log('Guided timer and bonus eligibility tests passed');

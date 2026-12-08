@@ -34,6 +34,7 @@
   const toast = m => W().toast(m);
 
   const ICONS = {
+    note: '<path d="M12 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h8M16 3l5 5-8 8-5 1 1-5z"/>', flag: '<path d="M5 21V4m0 1c6-5 9 4 15 0v11c-6 4-9-5-15 0"/>', trash: '<path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7"/>',
     menu: '<path d="M4 7h16M4 12h16M4 17h16"/>', plus: '<path d="M12 5v14M5 12h14"/>', check: '<path d="M5 12.5l4.5 4.5L19 7.5"/>',
     chev: '<path d="M9 5l7 7-7 7"/>', back: '<path d="M15 5l-7 7 7 7"/>', close: '<path d="M6 6l12 12M18 6L6 18"/>',
     star: '<path d="M12 3.5l2.6 5.4 5.9.8-4.3 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8-4.3-4.1 5.9-.8z"/>',
@@ -492,8 +493,8 @@
   const OV = [];
   function openOv(o) {
     const wrap = document.createElement('div');
-    wrap.className = o.full ? 'full' : 'shade';
-    if (!o.full) { wrap.innerHTML = '<div class="sheet"></div>'; wrap.addEventListener('click', e => { if (e.target === wrap && !o.modal) closeOv(o); }); }
+    wrap.className = o.full ? 'full' : 'shade'+(o.kind?' '+o.kind:'');
+    if (!o.full) { wrap.innerHTML = '<div class="pg-sheet" role="dialog" aria-modal="true"></div>'; wrap.addEventListener('click', e => { if (e.target === wrap && !o.modal) closeOv(o); }); }
     o.el = wrap; o.box = o.full ? wrap : wrap.firstChild;
     o.redraw = () => {
       const y=o.box.scrollTop, body=o.box.querySelector('.fbody'), by=body?body.scrollTop:0;
@@ -522,6 +523,7 @@
     return new Promise(res => {
       let done = false;
       const o = openOv({
+        kind: OV.some(x=>x.guided)?'guide-dialog':'',
         render: () => `<h2>${esc(title)}</h2>${body ? `<div class="muted" style="line-height:1.5">${body}</div>` : ''}
           ${input ? (input.area ? `<textarea id="pgAskIn" style="margin-top:14px;min-height:90px" placeholder="${esc(input.ph || '')}">${esc(input.value || '')}</textarea>` : `<input id="pgAskIn" style="margin-top:14px" placeholder="${esc(input.ph || '')}" value="${esc(input.value || '')}" ${input.type ? `type="${input.type}"` : ''}>`) : ''}
           <div class="btns ${col || buttons.length > 2 ? 'col' : ''}">${buttons.map((b, i) => `<button class="btn ${b.cls || ''}" data-pa="askBtn" data-pv="${i}">${esc(b.label)}</button>`).join('')}</div>`,
@@ -1306,10 +1308,13 @@
     const partial=force||z.missed.length||z.done.length<z.cells||(b.c.format==='rft'&&g.run.counter<(b.c.rounds||1));
     lg.status=partial?'partial':'done';guideBeginBlock(g.block+1,at);
   }
+  function guideCanBonus(b,lg,g){
+    return !!(b&&lg&&g&&g.run&&g.run.plan.repeatable&&guideStats(lg).bonus<20&&WAGGuide.bonusEligible(b.phase,b.c));
+  }
   function guideReachedEnd(at){
     const g=ACT.guide,b=guideBlock(),lg=guideEntry();if(!b||!lg)return;
     guideSyncGrid();guideResult(lg,b.c,g);
-    if(g.run.plan.repeatable&&guideStats(lg).bonus<20){g.mode='choice';saveAct();}
+    if(guideCanBonus(b,lg,g)){g.mode='choice';saveAct();}
     else guideFinishBlock(at);
   }
   function guideAdvance(reason='timer',now=Date.now()){
@@ -1322,7 +1327,9 @@
     saveAct();return true;
   }
   function guideTick(now=Date.now()){
-    if(!ACT||!ACT.guide||ACT.guide.mode!=='work')return false;
+    if(!ACT||!ACT.guide)return false;
+    if(ACT.guide.mode==='choice'&&!guideCanBonus(guideBlock(),guideEntry(),ACT.guide)){guideFinishBlock(now);return true;}
+    if(ACT.guide.mode!=='work')return false;
     let changed=false;
     for(let i=0;i<720&&ACT.guide.mode==='work';i++){
       const run=ACT.guide.run;if(!run||run.pausedAt!=null||!WAGGuide.position(run,now).expired)break;
@@ -1337,7 +1344,8 @@
   }
   function guideBonus(){
     const g=ACT&&ACT.guide,b=guideBlock(),lg=guideEntry();if(!g||g.mode!=='choice'||!b||!lg)return;
-    const z=guideStats(lg);if(z.bonus>=20)return;
+    if(!guideCanBonus(b,lg,g)){guideFinishBlock(Date.now());return;}
+    const z=guideStats(lg);
     const p=guidePlan(b.c,true,Math.ceil(z.cells/z.cols));
     if(['circuit','superset','complex','intervals'].includes(b.c.format)){
       const c=b.c,last=g.run.plan.segments.slice().reverse().find(x=>x.kind==='work'),rest=c.restEqWork?last&&last.dur:c.rest;
@@ -1350,21 +1358,25 @@
   function guideGrid(z,active){
     const cols=Math.max(1,z.cols),rows=Math.ceil(z.cells/cols);
     if(z.cells<=1)return '';
-    return '<div class="guide-gridwrap"><div class="guide-gridlabel"><span>'+z.done.length+' / '+z.cells+' '+(cols>1?'movements':'steps')+'</span><span>'+(z.bonus?'+'+z.bonus+' bonus':'')+'</span></div><div class="guide-gridscroll">'+
+    return '<div class="guide-gridwrap"><div class="guide-gridlabel"><span>'+z.done.filter(n=>!z.missed.includes(n)).length+' / '+z.cells+' '+(cols>1?'movements':'steps')+' complete'+'</span><span>'+(z.bonus?'+'+z.bonus+' bonus':'')+'</span></div><div class="guide-gridscroll">'+
       Array.from({length:rows},(_,r)=>'<div class="guide-gridrow"><span class="guide-round">'+(cols===1?'':String(r+1))+'</span><div class="guide-grid" style="grid-template-columns:repeat('+cols+',minmax(18px,1fr))">'+
       Array.from({length:Math.min(cols,z.cells-r*cols)},(_,c)=>{const n=r*cols+c,miss=z.missed.includes(n),done=z.done.includes(n);return '<span class="guide-cell '+(miss?'missed':done?'complete':n===active?'current':'')+'" '+(n===active?'aria-current="step"':'')+' aria-label="Step '+(n+1)+(miss?', not confirmed':done?', complete':'')+'">'+(miss?'–':done?'✓':String(cols===1?n+1:c+1))+'</span>';}).join('')+'</div></div>').join('')+'</div></div>';
   }
   function guideNext(g){
     const run=g.run,n=run.plan.segments[run.step+1];
     if(n)return n.kind==='rest'?'Rest':n.name+(n.side?' · '+n.side:'');
-    if(run.plan.repeatable)return 'Bonus round or continue';
+    if(guideCanBonus(guideBlock(),guideEntry(),g))return 'Bonus round or continue';
     const x=guideCards()[g.block+1];return x?cardTitle(x.c):'Workout summary';
+  }
+  function guideRingProgress(p){
+    if(p.done||p.remaining==null||!p.segment.dur)return 0;
+    return Math.max(0,Math.min(100,p.remaining/(p.segment.dur*1000)*100));
   }
   function guidedView(){
     if(!ACT||!ACT.guide)return '<div class="empty">No workout running.</div>';
     const g=ACT.guide,b=guideBlock(),lg=guideEntry(),cards=guideCards();
     const total='<span id="pgGuideTotal">'+mmss(guideElapsed()/1000)+'</span>';
-    const topbar=(label,canPause)=>'<div class="tb"><button data-pa="closeOv" aria-label="Minimize">'+ic('back')+'</button><div class="guide-toplabel"><span class="lab">'+esc(label)+'</span><span class="guide-total">Total '+total+'</span></div><button data-pa="'+(canPause?'guidePause':'guideMenu')+'" aria-label="'+(canPause?'Pause or resume':'Workout options')+'">'+ic(canPause?(g.run.pausedAt!=null?'play':'pause'):'menu')+'</button></div>';
+    const topbar=(label,canPause)=>'<div class="tb"><button data-pa="closeOv" aria-label="Minimize">'+ic('back')+'</button><div class="guide-toplabel"><span class="lab">'+esc(label)+'</span><div class="guide-blocktrack" aria-hidden="true"><i style="width:'+Math.min(100,100*(g.block+1)/Math.max(1,cards.length))+'%"></i></div><span class="guide-total">Total '+total+'</span></div><button class="guide-pause" data-pa="'+(canPause?'guidePause':'guideMenu')+'" aria-label="'+(canPause?'Pause or resume':'Workout options')+'">'+ic(canPause?(g.run.pausedAt!=null?'play':'pause'):'menu')+'</button></div>';
     if(g.mode==='done'){
       const done=cards.filter(x=>(ACT.log[x.key]||{}).status==='done').length,partial=cards.filter(x=>(ACT.log[x.key]||{}).status==='partial').length,bonus=Object.values(ACT.log).reduce((n,x)=>n+(x.guided?x.guided.bonus:0),0);
       return '<div class="timer done guide-screen">'+topbar('Workout complete',false)+'<div class="mid"><div class="guide-success">✓</div><div class="ex">'+esc(ACT.name)+'</div><div class="clock">'+mmss(guideElapsed()/1000)+'</div><div class="det">'+done+'/'+cards.length+' blocks completed'+(partial?' · '+partial+' partial':'')+(bonus?' · '+bonus+' bonus':'')+'</div><div class="guide-review">'+cards.map(x=>'<div><span>'+esc(cardTitle(x.c))+'</span><span>'+esc(resultLine(x.c,ACT.log[x.key]||{})||'—')+'</span></div>').join('')+'</div></div><div class="ctl"><button data-pa="actNotes">Notes</button><button class="main" data-pa="actFinish">Save workout</button></div></div>';
@@ -1383,21 +1395,21 @@
     const det=[q.reps?q.reps+' reps':'',q.target,q.desc,q.load?loadText(q.load,q.name):''].filter(Boolean).join(' · ');
     const confirm=q.kind==='work'&&!early&&(q.dur==null||q.earlyRest||q.manualFinish);
     const paused=run.pausedAt!=null;
-    return '<div class="timer '+kind+' guide-screen">'+topbar(b.phase+' · '+(g.block+1)+'/'+cards.length,true)+'<div class="guide-phase">'+esc(FMT[b.c.format]||b.c.format)+' · '+esc(cardTitle(b.c))+'</div>'+
+    return '<div class="timer '+kind+' guide-screen">'+topbar(b.phase+' · '+(g.block+1)+'/'+cards.length,true)+'<div class="guide-phase">'+esc(FMT[b.c.format]||b.c.format)+(paused?' · Paused':'')+'</div>'+
       '<div class="mid"><div class="ex">'+esc(name)+(q.kind==='work'&&!early&&!q.grouped?guideBtn(q.name):'')+'</div>'+
       (q.side&&!early?'<div class="guide-side '+(switching?'switch':'')+'" id="pgGuideSide">'+(switching?'SWITCH · ':'')+esc(q.side.toUpperCase())+' SIDE</div>':'')+
       (!early&&det?'<div class="det">'+esc(det)+'</div>':'')+
       (!early&&q.grouped?'<div class="steps">'+(q.steps||[]).map(st=>esc(stepText(st))+' '+stepGuide(st)).join('<br>')+'</div>':'')+
       (!early&&q.scheme?'<div class="det">Reps: '+esc(q.scheme.join(' – '))+'</div>':'')+
-      '<div class="clock" id="pgGuideClock">'+(paused?'II':clock)+'</div><div class="guide-clocklabel">'+(paused?'PAUSED':p.remaining==null?'ELAPSED':early?'REST UNTIL NEXT INTERVAL':'REMAINING')+'</div>'+
+      '<div class="guide-dial'+(p.remaining==null?' countup':'')+'"><svg class="guide-ring" viewBox="0 0 240 240" aria-hidden="true"><circle cx="120" cy="120" r="111" class="guide-ring-track"/><circle cx="120" cy="120" r="111" pathLength="100" stroke-dasharray="100" stroke-dashoffset="'+(100-guideRingProgress(p))+'" id="pgGuideRing" class="guide-ring-progress"/></svg><div class="guide-dial-content"><div class="clock" id="pgGuideClock">'+clock+'</div><div class="guide-clocklabel">'+(paused?'PAUSED':p.remaining==null?'ELAPSED':early?'REST UNTIL NEXT INTERVAL':'REMAINING')+'</div></div></div>'+
       (!early&&q.counter?'<div class="counter"><button data-pa="guideCounter" data-pv="-1">−</button><div><b>'+run.counter+'</b><div class="small">rounds'+(q.roundGoal?' / '+q.roundGoal:'')+'</div></div><button data-pa="guideCounter" data-pv="1">+</button></div>':'')+
       (!early&&set&&q.kind==='work'?'<div class="guide-setinput">'+(!set.time?'<label>Actual reps<input inputmode="numeric" id="pgGuideReps" value="'+esc(set.reps)+'"></label>':'')+'<label>Weight ('+esc(set.unit||UNIT())+')<input inputmode="decimal" id="pgGuideLoad" value="'+esc(set.load)+'" placeholder="'+esc(set.plan||'Optional')+'"></label></div>':'')+
       (!early&&q.notes&&q.notes.length?'<div class="guide-notes">'+q.notes.map(n=>esc(n)).join(' · ')+'</div>':'')+
-      '<div class="next">Next: '+esc(guideNext(g))+'</div></div>'+guideGrid(z,q.cell>=0?active:-1)+
+      '<div class="next guide-upnext"><span>Next</span><b>'+esc(guideNext(g))+'</b>'+ic('chev',16)+'</div></div>'+guideGrid(z,q.cell>=0?active:-1)+
       '<div class="ctl">'+(paused?'<button class="main" data-pa="guidePause">Resume</button>':confirm?'<button class="main" data-pa="guideComplete">Press when complete</button>':q.kind==='rest'&&q.dur==null?'<button class="main" data-pa="guideComplete">Ready</button>':'')+
       (!paused&&q.kind==='rest'&&q.dur!=null&&!early&&!q.fixed?'<button data-pa="guideSkip">Skip rest</button>':'')+
       (!paused&&q.kind==='work'&&!early?'<button data-pa="guideSkip">Skip</button>':'')+
-      (!paused?'<button data-pa="guideMenu" aria-label="Workout options">'+ic('menu',20)+'</button>':'')+'</div></div>';
+      '<button class="guide-menu-btn" data-pa="guideMenu" aria-label="Workout options">'+ic('menu',20)+'<span>Workout menu</span></button>'+'</div></div>';
   }
   function guideDraw(){const o=OV.find(x=>x.guided);if(o)o.redraw();}
   function guideBind(o){
@@ -1420,7 +1432,8 @@
     const g=ACT.guide,clock=o.box.querySelector('#pgGuideClock'),total=o.box.querySelector('#pgGuideTotal');
     if(total)total.textContent=mmss(guideElapsed()/1000);
     if(g.mode==='work'&&g.run){const p=WAGGuide.position(g.run,Date.now());
-      if(clock&&!p.done)clock.textContent=g.run.pausedAt!=null?'II':p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
+      if(clock&&!p.done)clock.textContent=p.remaining==null?mmss(p.elapsed/1000):mmss(Math.ceil(p.remaining/1000));
+      const ring=o.box.querySelector('#pgGuideRing');if(ring&&!p.done)ring.setAttribute('stroke-dashoffset',100-guideRingProgress(p));
       const side=o.box.querySelector('#pgGuideSide');if(side&&side.classList.contains('switch')&&p.elapsed>=2200){side.classList.remove('switch');side.textContent=p.segment.side.toUpperCase()+' SIDE';}
     }
   },200);
@@ -1440,7 +1453,16 @@
   A.guideCounter=v=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='work'||g.run.pausedAt!=null)return;g.run.counter=Math.max(0,g.run.counter+(+v||0));saveAct();guideDraw();};
   A.guideBonus=()=>{guideBonus();wake(true);guideDraw();};
   A.guideContinue=()=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='choice')return;guideFinishBlock(Date.now());guideDraw();};
-  A.guideMenu=()=>menu(ACT?ACT.name:'',[{label:'Workout notes',a:'guideNotes'},ACT&&ACT.guide.mode==='work'?{label:'End this block early',a:'guideEnd'}:null,{label:'Finish workout now',a:'actFinish'},{label:'Discard workout',a:'guideDiscard',danger:true}]);
+  A.guideMenu=()=>{
+    if(!ACT||OV.some(o=>o.kind==='guide-menu'))return;
+    const g=ACT.guide,run=g.run,resume=g.mode==='work'&&run&&run.pausedAt==null;
+    if(resume){guidePause();guideDraw();}
+    const items=[['Workout notes','guideNotes','note'],g.mode==='work'?['End block early','guideEnd','flag']:null,['Finish workout','actFinish','check'],['Discard workout','guideDiscard','trash']].filter(Boolean);
+    openOv({kind:'guide-menu',
+      render:()=>'<div class="guide-menu-head"><div><span class="guide-menu-kicker">WORKOUT OPTIONS</span><h2>'+esc(ACT?ACT.name:'Workout')+'</h2></div><button class="ibtn" data-pa="closeOv" aria-label="Close menu">'+ic('close',19)+'</button></div>'+items.map(([label,a,icon])=>'<button class="menu-item '+(a==='guideDiscard'?'danger':'')+'" data-pa="'+a+'" data-close="1">'+ic(icon,21)+'<span class="grow">'+esc(label)+'</span>'+ic('chev',16)+'</button>').join(''),
+      onClose:()=>{if(resume&&ACT&&ACT.guide===g&&g.run===run&&g.mode==='work'&&run.pausedAt!=null){guidePause();guideDraw();}}
+    });
+  };
   A.guideNotes=async()=>{const g=ACT&&ACT.guide,was=g&&g.run&&g.run.pausedAt!=null;if(g&&g.mode==='work'&&!was)guidePause();await A.actNotes();if(ACT&&ACT.guide===g&&g.mode==='work'&&!was&&g.run.pausedAt!=null)guidePause();guideDraw();};
   A.guideDiscard=async()=>{const g=ACT&&ACT.guide,was=g&&g.run&&g.run.pausedAt!=null;if(g&&g.mode==='work'&&!was)guidePause();await A.actDiscard();if(ACT&&ACT.guide===g&&g.mode==='work'&&!was&&g.run.pausedAt!=null)guidePause();guideDraw();};
   A.guideEnd=async()=>{const g=ACT&&ACT.guide;if(!g||g.mode!=='work')return;const was=g.run.pausedAt!=null;if(!was)guidePause();const r=await ask({title:'End this block?',body:'Completed steps are kept. Remaining steps are not marked done.',buttons:[{label:'Keep going',v:'no',cls:'gray'},{label:'End block',v:'yes'}]});if(!ACT||ACT.guide!==g)return;if(g.run.pausedAt!=null&&!was)guidePause();if(r&&r.v==='yes'){if(g.run.pausedAt!=null)guidePause();guideFinishBlock(Date.now(),true);}guideDraw();};
