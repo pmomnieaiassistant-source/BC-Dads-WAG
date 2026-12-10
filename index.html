@@ -540,6 +540,18 @@ h2.h{font-size:18px}
   }
   function nice(s) { s = String(s || '').replace(/[-_]/g, ' '); return s.charAt(0).toUpperCase() + s.slice(1); }
   function dayNum(iso) { var p = iso.split('-'); return Math.floor(Date.UTC(+p[0], +p[1] - 1, +p[2]) / 86400000); }
+  // The phone's own date, so a saved copy of the app from an earlier day (shown while the latest loads) never offers that day as Today.
+  function logToday() { return easyToday(); }
+  function logDays(lt) {
+    if (lt > S.week.today && !ui.logRefresh) {
+      ui.logRefresh = true;
+      var again = function () { ui.logRefresh = false; var t = top(); if (t && t.t === 'log') renderSheet(); };
+      refresh(true).then(again, again);
+    }
+    var out = (S.week.days || []).filter(function (d) { return d.iso <= lt; }).map(function (d) { return { iso: d.iso, label: d.label, today: d.iso === lt }; });
+    if (!out.some(function (d) { return d.today; })) out = [{ iso: lt, label: 'Today', today: true }];   // the saved copy is from last week: only today until the new week loads
+    return out;
+  }
   function dayLabel(iso) { var d = new Date(dayNum(iso) * 86400000); return ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][d.getUTCDay()] + ' ' + (d.getUTCMonth() + 1) + '/' + d.getUTCDate(); }
   function cellOf(w, pid) { return w.cells.filter(function (x) { return x.pid === pid; })[0] || null; }
   function weekCount(pid) { var w = S.matrix[S.week.current - 1]; var c = w && cellOf(w, pid); return c ? c.count : 0; }
@@ -1918,8 +1930,8 @@ h2.h{font-size:18px}
   function logSheet() {
     var L = ui.log;
     var editing = !!L.editId;
-    var days = S.week.days.filter(function (d) { return !d.future; });
-    if (!editing && !L.earlier && (!L.date || !days.some(function (d) { return d.iso === L.date; }))) L.date = S.week.today;
+    var lt = logToday(), days = logDays(lt);
+    if (!editing && !L.earlier && (!L.date || !days.some(function (d) { return d.iso === L.date; }))) L.date = lt;
     var ppl = S.people.filter(function (p) { return p.active; });
     function opts(key, list) { return '<div class="opts">' + list.map(function (o) { var id = o.id || o, label = o.label || o; return '<button class="opt' + (L[key] === id ? ' on' : '') + '" data-a="set" data-k="' + key + '" data-id="' + esc(id) + '" aria-pressed="' + (L[key] === id) + '">' + esc(label) + '</button>'; }).join('') + '</div>'; }
     var ok = L.minutes >= S.rules.minTime;
@@ -1935,7 +1947,7 @@ h2.h{font-size:18px}
     } else {
       if (S.me.sessions && window.WAGProg) body += '<button class="btn" data-a="logNewSession" style="background:transparent;color:var(--lime);border:1.5px solid var(--lime);display:flex;align-items:center;gap:10px;padding:0 18px"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>Work out now</button>';
       body += '<div class="col" style="gap:10px"><span class="lab">Day</span>' + opts('date', days.map(function (d) { return { id: d.iso, label: d.today ? 'Today' : d.label }; })) +
-        (S.me.admin ? '<div class="row"><button class="opt' + (L.earlier ? ' on' : '') + '" data-a="logEarlier">Earlier day</button>' + (L.earlier ? '<input type="date" class="txt" id="logDate" max="' + esc(S.week.today) + '" value="' + esc(L.dateX || '') + '" style="flex:1">' : '') + '</div>' : '') + '</div>';
+        (S.me.admin ? '<div class="row"><button class="opt' + (L.earlier ? ' on' : '') + '" data-a="logEarlier">Earlier day</button>' + (L.earlier ? '<input type="date" class="txt" id="logDate" max="' + esc(logToday()) + '" value="' + esc(L.dateX || '') + '" style="flex:1">' : '') + '</div>' : '') + '</div>';
       if (dup.length) {
         var d0 = dup[0], isW = d0.source === 'whoop';
         body += '<div class="banner">You already have a ' + (isW ? 'WHOOP ' : (d0.source === 'sms' ? 'texted ' : 'logged ')) + esc(nice(d0.activity || 'workout').toLowerCase()) + ' on ' + esc(dayLabel(L.date)) + '. ' +
