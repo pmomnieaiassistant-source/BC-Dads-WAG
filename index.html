@@ -1915,11 +1915,20 @@ h2.h{font-size:18px}
       '<div class="col" style="gap:10px"><label class="lab" for="fbText">What would make this app better?</label><textarea class="txt" id="fbText" rows="7" maxlength="2000" placeholder="Ideas, annoyances, anything">' + esc(ui.fb || '') + '</textarea></div>',
       '<button class="btn" data-a="feedbackSend">Send</button>');
   }
+  // The days a workout can be logged for: Monday of this week through today. The phone's saved state can be days old
+  // when the app is opened (the refresh takes a few seconds), so "today" comes from easyToday(), never the saved state alone.
+  function logDays() {
+    var loc = easyToday();
+    if (S.week.today >= loc) return S.week.days.filter(function (d) { return !d.future; });
+    var n = dayNum(loc), mon = n - (new Date(n * 864e5).getUTCDay() + 6) % 7, out = [];
+    for (var d = mon; d <= n; d++) { var iso = new Date(d * 864e5).toISOString().slice(0, 10); out.push({ iso: iso, label: dayLabel(iso), today: d === n }); }
+    return out;
+  }
   function logSheet() {
     var L = ui.log;
     var editing = !!L.editId;
-    var days = S.week.days.filter(function (d) { return !d.future; });
-    if (!editing && !L.earlier && (!L.date || !days.some(function (d) { return d.iso === L.date; }))) L.date = S.week.today;
+    var days = logDays(), tdy = days[days.length - 1].iso;
+    if (!editing && !L.earlier && (!L.date || !days.some(function (d) { return d.iso === L.date; }))) L.date = tdy;
     var ppl = S.people.filter(function (p) { return p.active; });
     function opts(key, list) { return '<div class="opts">' + list.map(function (o) { var id = o.id || o, label = o.label || o; return '<button class="opt' + (L[key] === id ? ' on' : '') + '" data-a="set" data-k="' + key + '" data-id="' + esc(id) + '" aria-pressed="' + (L[key] === id) + '">' + esc(label) + '</button>'; }).join('') + '</div>'; }
     var ok = L.minutes >= S.rules.minTime;
@@ -1935,7 +1944,7 @@ h2.h{font-size:18px}
     } else {
       if (S.me.sessions && window.WAGProg) body += '<button class="btn" data-a="logNewSession" style="background:transparent;color:var(--lime);border:1.5px solid var(--lime);display:flex;align-items:center;gap:10px;padding:0 18px"><svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5v15l13-7.5z"/></svg>Work out now</button>';
       body += '<div class="col" style="gap:10px"><span class="lab">Day</span>' + opts('date', days.map(function (d) { return { id: d.iso, label: d.today ? 'Today' : d.label }; })) +
-        (S.me.admin ? '<div class="row"><button class="opt' + (L.earlier ? ' on' : '') + '" data-a="logEarlier">Earlier day</button>' + (L.earlier ? '<input type="date" class="txt" id="logDate" max="' + esc(S.week.today) + '" value="' + esc(L.dateX || '') + '" style="flex:1">' : '') + '</div>' : '') + '</div>';
+        (S.me.admin ? '<div class="row"><button class="opt' + (L.earlier ? ' on' : '') + '" data-a="logEarlier">Earlier day</button>' + (L.earlier ? '<input type="date" class="txt" id="logDate" max="' + esc(tdy) + '" value="' + esc(L.dateX || '') + '" style="flex:1">' : '') + '</div>' : '') + '</div>';
       if (dup.length) {
         var d0 = dup[0], isW = d0.source === 'whoop';
         body += '<div class="banner">You already have a ' + (isW ? 'WHOOP ' : (d0.source === 'sms' ? 'texted ' : 'logged ')) + esc(nice(d0.activity || 'workout').toLowerCase()) + ' on ' + esc(dayLabel(L.date)) + '. ' +
