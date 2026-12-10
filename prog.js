@@ -51,7 +51,21 @@
   // SHARED: everyone else's sessions (all public, one shared copy each). HIST: who did each session, when. THREADS: each session's comments.
   let SHARED = [], HIST = {}, THREADS = {}, HAS_AI = false, LOADED = false, ME = '';
   const cached = LS.get('data', null);
-  if (cached && cached.tables) { TABLES.forEach(t => S[t] = cached.tables[t] || []); SHARED = cached.shared || []; HIST = cached.hist || {}; THREADS = cached.threads || {}; HAS_AI = !!cached.ai; ME = cached.me || ''; }
+  let cacheReady=false, cacheChecked=false;
+  function hydrateProgramCache(){
+    const pid=W()&&W().myPid&&W().myPid();
+    if(!pid||cacheChecked)return;
+    cacheChecked=true;
+    if(!cached||cached.me!==pid||!cached.tables||!Array.isArray(cached.tables.Sessions)||!Array.isArray(cached.shared))return;
+    TABLES.forEach(t=>S[t]=Array.isArray(cached.tables[t])?cached.tables[t]:[]);
+    SHARED=cached.shared;HIST=cached.hist||{};THREADS=cached.threads||{};HAS_AI=!!cached.ai;ME=pid;cacheReady=true;
+    // Restore unsent local edits on top of the saved snapshot.
+    QUEUE.forEach(applyOp);
+  }
+  function programReady(){
+    const pid=W()&&W().myPid&&W().myPid();
+    return !!(pid&&ME===pid&&(cacheReady||LOADED));
+  }
 
   const byId = (t, id) => S[t].find(r => r.id === id);
   function applyOp(o) {
@@ -96,21 +110,26 @@
     })();
     return flushing;
   }
-  let loadingProgram=null, lastProgramLoad=0, refreshPending=false;
+  let loadingProgram=null, lastProgramLoad=0, lastProgramAttempt=0, refreshPending=false, programLoadFailed=false;
   function load(force=true) {
+    hydrateProgramCache();
+    const pid=W()&&W().myPid&&W().myPid();
+    if(!pid||!FL().sessions&&!FL().program)return Promise.resolve(false);
     if(loadingProgram)return loadingProgram;
-    if(!force&&LOADED&&Date.now()-lastProgramLoad<30000)return Promise.resolve(true);
+    if(!force&&((LOADED&&Date.now()-lastProgramLoad<90000)||(lastProgramAttempt&&Date.now()-lastProgramAttempt<15000)))return Promise.resolve(programReady());
+    lastProgramAttempt=Date.now();programLoadFailed=false;
     loadingProgram=(async()=>{
       // Finish local writes first; don't replace an optimistic edit with a stale server snapshot.
       if(QUEUE.length){const r=await flush();if(!r.ok||QUEUE.length)return false;}
       const rev=programRevision, j=await W().api('progState',{},true);
-      if(!j||!j.prog||rev!==programRevision)return false;
+      if(!j||!j.prog){programLoadFailed=true;return false;}
+      if(j.prog.me!==pid||W().myPid()!==pid||rev!==programRevision)return false;
       const p=j.prog;
       TABLES.forEach(t=>S[t]=p.tables[t]||[]);
       SHARED=p.shared||[];HIST=p.history||{};THREADS=p.threads||{};HAS_AI=!!p.hasAi;ME=p.me||'';
       QUEUE.forEach(applyOp);
-      LOADED=true;lastProgramLoad=Date.now();persist();refreshProgramViews();return true;
-    })().finally(()=>{loadingProgram=null;});
+      LOADED=true;cacheReady=true;lastProgramLoad=Date.now();persist();refreshProgramViews();return true;
+    })().catch(()=>{programLoadFailed=true;return false;}).finally(()=>{loadingProgram=null;if(programLoadFailed&&!programReady()&&W().workoutVisible())W().render();});
     return loadingProgram;
   }
   function refreshProgramViews(){
@@ -123,7 +142,7 @@
     if(!OV.length&&W())W().render();
   }
   function refreshVisible(){
-    if(ACT||!OV.some(o=>o.prog||o.sid||o.picker))return;
+    if(ACT||!(W().workoutVisible()||OV.some(o=>o.prog||o.sid||o.picker)))return;
     if(FL().sessions||FL().program)load(false);
   }
   document.addEventListener('focusout',()=>{if(refreshPending)setTimeout(refreshProgramViews,0);});
@@ -347,7 +366,7 @@
   /** "Basic kettlebell routine | ~30 min" */
   // Minutes: the AI's estimate saved with the session, else worked out from the sets and timers.
   const minsOf = (s, p) => +s.minutes > 0 ? +s.minutes : estMin(p || parsed(s));
-  const sesMeta = (s, p) => { p = p || parsed(s); return [esc(summaryOf(s,p)), '~'+minsOf(s,p)+' min',s.difficulty?'Difficulty '+esc(s.difficulty)+'/5':'',s.intensity?esc(cap1(s.intensity)):''].filter(Boolean).join(' · '); };
+  const sesMeta = (s, p) => { p = p || parsed(s); return [esc(summaryOf(s,p)), '~'+minsOf(s,p)+' min',s.difficulty?'Difficulty '+esc(s.difficulty)+'/5':''].filter(Boolean).join(' · '); };
   /** Card details from the AI (name, summary, minutes, tags) for session text already in the format. Null without the AI. */
   async function describe(text) {
     if (!HAS_AI) return null;
@@ -2012,22 +2031,25 @@
     return /kettlebell|\bkb\b/.test(labels)?'kettlebell':/mobility|stretch|yoga/.test(labels)?'mobility':/cardio|running|cycling|rowing/.test(labels)?'cardio':'dumbbell';
   }
   function workoutSessionCard(x){
-    const s=x.s,ps=parsed(s),m=minsOf(s,ps),difficulty=Number(s.difficulty),intensity=String(s.intensity||'').trim();
+    const s=x.s,ps=parsed(s),m=minsOf(s,ps),difficulty=Number(s.difficulty);
     const chip=(icon,label)=>'<span class="wo-chip">'+woIcon(icon,15)+esc(label)+'</span>';
-    return '<button class="wo-session" data-pa="sesOpen" data-pv="'+esc(x.v)+'"><span class="wo-session-top"><span class="wo-session-icon">'+woIcon(workoutCardIcon(s),30)+'</span><span class="wo-session-copy"><span class="wo-session-title">'+esc(s.name)+'</span><span class="wo-session-desc">'+esc(summaryOf(s,ps))+'</span></span><span class="wo-session-chev">'+ic('chev',19)+'</span></span><span class="wo-meta">'+(m>0?chip('clock','~'+Math.round(m)+' min'):'')+(difficulty>=1&&difficulty<=5?chip('bars','Difficulty '+difficulty+'/5'):'')+(intensity?chip('bolt',cap1(intensity)):'')+'</span></button>';
+    return '<button class="wo-session" data-pa="sesOpen" data-pv="'+esc(x.v)+'"><span class="wo-session-top"><span class="wo-session-icon">'+woIcon(workoutCardIcon(s),30)+'</span><span class="wo-session-copy"><span class="wo-session-title">'+esc(s.name)+'</span><span class="wo-session-desc">'+esc(summaryOf(s,ps))+'</span></span><span class="wo-session-chev">'+ic('chev',19)+'</span></span><span class="wo-meta">'+(m>0?chip('clock','~'+Math.round(m)+' min'):'')+(difficulty>=1&&difficulty<=5?chip('bars','Difficulty '+difficulty+'/5'):'')+'</span></button>';
   }
   // The Workout tab: a workout in progress (or today's plan, Planner users only), Start workout, then the session library.
   function workoutTab() {
-    if (!LOADED) load();
-    let h = feedCard();
+    hydrateProgramCache();
+    load(false);
+    const ready=programReady();
+    let h = ready?feedCard():'';
     if (!ACT) h += '<button class="wo-start" data-pa="woNow"><span class="wo-play">'+ic('play',18)+'</span>Start Workout<span class="wo-go">'+ic('chev',21)+'</span></button>';
     h += '<div class="wo-section"><h2>Sessions</h2><button class="wo-add" data-pa="sesImport">'+ic('plus',17)+'Add session</button></div>';
-    if (!LOADED) return h + '<div class="empty">Loading sessions...</div>';
+    if (!ready) return h + (programLoadFailed?'<div class="card col"><b>Could not load sessions</b><span class="sub">Check your connection and try again.</span><button class="btn ghost" data-pa="woRetry">Retry</button></div>':'<div class="wo-list" aria-label="Loading sessions" aria-busy="true">'+[1,2].map(()=>'<div class="wo-session wo-skeleton" aria-hidden="true"><div class="wo-session-top"><span class="wo-session-icon"></span><span class="wo-session-copy"><i></i><i></i><i></i></span></div><span class="wo-meta"><i></i><i></i></span></div>').join('')+'</div>');
     const list = library('');
     if (!list.length) return h + '<div class="card"><b>No sessions yet</b><p class="sub">Add one: paste a workout in any form and it gets set up for you.</p></div>';
     return h + '<div class="wo-list">' + list.map(workoutSessionCard).join('') + '</div>';
   }
-  A.woNow = () => startPicker();
+  A.woRetry=()=>{load(true);W().render();};
+  A.woNow = () => {hydrateProgramCache();if(!programReady()&&!ACT){load(false);toast('Loading your sessions.');return;}startPicker();};
 
   // The Me tab's one Planner row: Planner users only (sessions now live on the Workout tab).
   function meBoxes() {
@@ -2062,9 +2084,12 @@
   }
 
   window.WAGProg = {
-    init() { if (!LOADED) load(); },
+    init() { hydrateProgramCache();load(false); },
     open: openProgram, openSessions, startPicker, meBoxes, feedCard, workoutTab, openFeedSession, refreshVisible, workoutDeleted,
     refreshLibrary: () => load(),
     active: () => !!ACT
   };
+  // The main page can render cached account state before this script finishes loading.
+  // Warm the training library as soon as the module is available, even on the Feed.
+  if(W()&&(FL().sessions||FL().program)){hydrateProgramCache();WAGProg.init();if(W().workoutVisible())W().render();}
 })();

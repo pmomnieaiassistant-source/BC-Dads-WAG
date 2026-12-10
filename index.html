@@ -64,6 +64,13 @@ header.top:after{content:"";position:absolute;bottom:0;left:18px;right:18px;heig
 .wo-chip{display:inline-flex;align-items:center;gap:5px;min-height:28px;padding:4px 8px;background:#ffffff05;border:1px solid #ffffff15;border-radius:999px;font-size:11px;font-weight:650;line-height:1.15;color:#e2e5e7}
 .wo-chip svg{color:var(--lime);flex:none}
 .wo-session:active,.wo-add:active{filter:brightness(1.14)}
+.wo-skeleton{pointer-events:none;opacity:.65}
+.wo-skeleton .wo-session-icon,.wo-skeleton i{background:#30373a;border:0;display:block;border-radius:8px}
+.wo-skeleton .wo-session-copy{gap:8px;padding:3px 0}
+.wo-skeleton .wo-session-copy i{height:11px;width:92%}
+.wo-skeleton .wo-session-copy i:first-child{height:15px;width:76%}
+.wo-skeleton .wo-session-copy i:last-child{width:58%}
+.wo-skeleton .wo-meta i{height:23px;width:85px;border-radius:999px}
 @media(max-width:340px){.wo-session{padding:12px}.wo-session-top{gap:8px}.wo-session-icon{width:39px;height:39px}.wo-chip{font-size:10px;padding:4px 6px}.wo-start{font-size:18px}}
 .sync-controls .btn{min-height:44px;font-size:14px;flex:1;padding:0 10px}
 .sync-controls .btn.spin{opacity:.7}
@@ -618,6 +625,8 @@ h2.h{font-size:18px}
   window.WAG = {
     api: function (a, d, q) { return api(a, d, q); }, toast: function (m, e) { toast(m, e); },
     render: function () { if (S && !typing()) render(); }, myName: function () { return S && S.me ? S.me.name : ''; },
+    myPid: function(){return S&&S.me?S.me.pid:'';},
+    workoutVisible: function(){return !!(S&&ui.tab==='workout'&&!ui.stack.length);},
     closeSheets: function () { closeAll(); render(); },
     flags: function () { return { sessions: !!(S && S.me.sessions), program: !!(S && S.me.prog), admin: !!(S && S.me.admin) }; },
     ago: function (ts) { return ago(ts); },
