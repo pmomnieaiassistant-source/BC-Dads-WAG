@@ -54,6 +54,21 @@ function progApi_(me, action, req) {
   return { ok: false, error: 'Unknown action' };
 }
 
+// Calculated before limiting displayed history: one sample per completed guided workout.
+function progStrainStats_(hist) {
+  var out=Object.create(null);
+  Object.keys(hist).forEach(function(sid){
+    var sum=0,count=0,seen=Object.create(null);
+    (hist[sid]||[]).forEach(function(w){
+      if(!w.id||seen[w.id]||w.strain==null||String(w.strain).trim()==='')return;
+      var n=Number(w.strain);
+      if(!isFinite(n)||n<0||n>21)return;
+      seen[w.id]=true;sum+=n;count++;
+    });
+    if(count)out[sid]={sum:sum,count:count};
+  });
+  return out;
+}
 function progState_(me) {
   var rows = progRows_(), people = {}, mine = {}, shared = [], hist = {}, threads = {}, ids = {};
   readPeople_().forEach(function(p) { people[p.pid] = p.name; });
@@ -68,7 +83,7 @@ function progState_(me) {
   var whoopOf = {};
   try {
     feedItems_(me, loadCtx_(), '', 100000).forEach(function(it) {
-      if (it.kind === 'w' && it.progId && it.strain != null) whoopOf[it.progId] = { strain: it.strain, hr: it.detail && it.detail.avgHr || 0 };
+      if (it.kind === 'w' && it.progId && it.whoop && it.strain != null) whoopOf[it.progId] = { strain: it.strain, hr: it.detail && it.detail.avgHr || 0 };
     });
   } catch (e) { Logger.log('prog whoop: ' + e.message); }
   // History of each session: every finished workout of it, by anyone, newest first.
@@ -78,6 +93,7 @@ function progState_(me) {
       minutes: r.data.minutes || '', effort: str_(r.data.effort), notes: str_(r.data.notes), lines: (r.data.summary || []).slice(0, 30),
       strain: whoopOf[r.id] ? whoopOf[r.id].strain : null, hr: whoopOf[r.id] ? whoopOf[r.id].hr : 0 });
   });
+  var strainStats=progStrainStats_(hist);
   Object.keys(hist).forEach(function(k) { hist[k].sort(function(a, b) { return (b.date + b.end).localeCompare(a.date + a.end); }); hist[k] = hist[k].slice(0, 40); });
   // Each session's comment thread (with photos), the same comments system as the feed.
   var pics = {};
@@ -87,7 +103,7 @@ function progState_(me) {
     (threads[t.slice(4)] = threads[t.slice(4)] || []).push({ id: c.comment_id, pid: c.participant_id, name: people[c.participant_id] || '', text: c.text, ts: c.created_at, photos: pics[c.comment_id] || [] });
   });
   Object.keys(threads).forEach(function(k) { threads[k].sort(function(a, b) { return String(a.ts).localeCompare(String(b.ts)); }); });
-  return { tables: mine, shared: shared, history: hist, threads: threads, me: me.pid, hasAi: !!scrubKey_() };
+  return { tables: mine, shared: shared, history: hist, strainStats: strainStats, threads: threads, me: me.pid, hasAi: !!scrubKey_() };
 }
 
 function progWrite_(me, req, settings) {

@@ -49,7 +49,7 @@
   const TABLES = ['Sessions', 'Blocks', 'PlanWeeks', 'PlanDays', 'Workouts', 'Maxes', 'Settings'];
   const S = {}; TABLES.forEach(t => S[t] = []);
   // SHARED: everyone else's sessions (all public, one shared copy each). HIST: who did each session, when. THREADS: each session's comments.
-  let SHARED = [], HIST = {}, THREADS = {}, HAS_AI = false, LOADED = false, ME = '';
+  let SHARED = [], HIST = {}, SESSION_STRAIN = null, THREADS = {}, HAS_AI = false, LOADED = false, ME = '';
   const cached = LS.get('data', null);
   let cacheReady=false, cacheChecked=false;
   function hydrateProgramCache(){
@@ -58,7 +58,7 @@
     cacheChecked=true;
     if(!cached||cached.me!==pid||!cached.tables||!Array.isArray(cached.tables.Sessions)||!Array.isArray(cached.shared))return;
     TABLES.forEach(t=>S[t]=Array.isArray(cached.tables[t])?cached.tables[t]:[]);
-    SHARED=cached.shared;HIST=cached.hist||{};THREADS=cached.threads||{};HAS_AI=!!cached.ai;ME=pid;cacheReady=true;
+    SHARED=cached.shared;HIST=cached.hist||{};SESSION_STRAIN=cached.strainStats||null;THREADS=cached.threads||{};HAS_AI=!!cached.ai;ME=pid;cacheReady=true;
     // Restore unsent local edits on top of the saved snapshot.
     QUEUE.forEach(applyOp);
   }
@@ -75,7 +75,7 @@
     if (i >= 0) arr[i] = o.row; else arr.push(o.row);
   }
   let saveT = 0;
-  const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, hist: HIST, threads: THREADS, ai: HAS_AI, me: ME }), 200); };
+  const persist = () => { clearTimeout(saveT); saveT = setTimeout(() => LS.set('data', { tables: S, shared: SHARED, hist: HIST, strainStats: SESSION_STRAIN, threads: THREADS, ai: HAS_AI, me: ME }), 200); };
   let QUEUE = LS.get('queue', []), programRevision = 0;
   /** Rows [{t, row}] or [{t, del: id}]: applied here at once, then saved to the Sheet in the background, in order. */
   function write(ops, skipExercise = false) {
@@ -126,7 +126,7 @@
       if(j.prog.me!==pid||W().myPid()!==pid||rev!==programRevision)return false;
       const p=j.prog;
       TABLES.forEach(t=>S[t]=p.tables[t]||[]);
-      SHARED=p.shared||[];HIST=p.history||{};THREADS=p.threads||{};HAS_AI=!!p.hasAi;ME=p.me||'';
+      SHARED=p.shared||[];HIST=p.history||{};SESSION_STRAIN=p.strainStats||null;THREADS=p.threads||{};HAS_AI=!!p.hasAi;ME=p.me||'';
       QUEUE.forEach(applyOp);
       LOADED=true;cacheReady=true;lastProgramLoad=Date.now();persist();refreshProgramViews();return true;
     })().catch(()=>{programLoadFailed=true;return false;}).finally(()=>{loadingProgram=null;if(programLoadFailed&&!programReady()&&W().workoutVisible())W().render();});
@@ -336,6 +336,32 @@
   const sesById = id => byId('Sessions', id) || SHARED.find(s => s.id === id);
   const isMine = id => !!byId('Sessions', id);
   /** "Last done by Momnie on 11/28/26" (anyone in the group), or "Not done yet". */
+  function strainValue(v){
+    if(v==null||String(v).trim()==='')return null;
+    const n=Number(v);return Number.isFinite(n)&&n>=0&&n<=21?n:null;
+  }
+  function sessionStrain(id){
+    // Older cached snapshots lack all-history stats. Show a recent-history estimate only when available.
+    let sum=0,count=0,recent=false;
+    if(SESSION_STRAIN!==null){
+      const a=SESSION_STRAIN[id];
+      if(a&&Number.isInteger(a.count)&&a.count>0&&Number.isFinite(a.sum)&&a.sum>=0&&a.sum<=a.count*21+1e-8){sum=a.sum;count=a.count;}
+    }else{
+      const rows=HIST[id]||[],seen=new Set();
+      rows.forEach(w=>{const n=strainValue(w.strain);if(n===null||!w.id||seen.has(w.id))return;seen.add(w.id);sum+=n;count++;});
+      recent=rows.length>=40;
+    }
+    return count?{average:(sum/count).toFixed(1),count,recent}:null;
+  }
+  function sessionStrainLabel(s){
+    const a=sessionStrain(s.id);
+    return a?(a.recent?'Recent avg strain ':'Avg strain ')+a.average:'';
+  }
+  function sessionStrainDetail(id){
+    const a=sessionStrain(id);
+    if(!a)return '<div class="small muted" style="margin-top:9px">Average strain: no WHOOP readings yet</div>';
+    return '<div class="small" style="margin-top:9px;color:var(--lime);font-weight:700">'+(a.recent?'Recent average strain':'Average strain')+' '+a.average+' <span class="muted" style="font-weight:500">· '+a.count+' measured workout'+(a.count===1?'':'s')+'</span></div>';
+  }
   function lastBy(ses) {
     const h = (HIST[ses.id] || [])[0];
     return h ? `Last done by <b>${esc(h.name)}</b> on ${fmtNum(h.date)}` : 'Not done yet';
@@ -688,7 +714,7 @@
         return `<div class="fbar"><button class="ibtn" data-pa="closeOv">${ic('back')}</button><div class="t">${ctx ? esc(relDay(ctx.d)) : ''}</div><button class="ibtn" data-pa="sesMenu" data-pv="${ctx ? `${id}|${ctx.d}|${ctx.j}` : id}">${ic('menu')}</button></div>
         <div class="fbody">
           <div class="hero lime"><div class="fmt">${ctx ? `Planned · ${esc(fmtD(ctx.d))}${st === 'done' ? ' · done' : ''}` : 'Session'}</div>
-          <h1>${esc(s.name)}</h1><div class="muted">${sesMeta(s, p)}${mine ? '' : ` · by ${esc(s.ownerName || 'someone')}`}</div><div class="lastby" style="margin-top:6px">${lastBy(s)}</div></div>
+          <h1>${esc(s.name)}</h1><div class="muted">${sesMeta(s, p)}${mine ? '' : ` · by ${esc(s.ownerName || 'someone')}`}</div><div class="lastby" style="margin-top:6px">${lastBy(s)}</div>${sessionStrainDetail(s.id)}</div>
           ${mine ? `<div style="height:12px"></div><div class="row">${stars(s.rating, 'sesRate')}</div>` : ''}
           ${(s.tags || []).length ? `<div class="chips" style="margin-top:12px">${s.tags.map(t => `<span class="chip">${esc(t)}</span>`).join('')}</div>` : ''}
           ${sessionBody(p)}
@@ -718,7 +744,16 @@
   function workoutDeleted(id) {
     programRevision++;
     S.Workouts = S.Workouts.filter(w => w.id !== id);
-    Object.keys(HIST).forEach(k => HIST[k] = HIST[k].filter(w => w.id !== id));
+    // The deletion is already confirmed by the server. Adjust known samples immediately.
+    let found=false;
+    Object.keys(HIST).forEach(k=>{
+      const row=HIST[k].find(w=>w.id===id);
+      if(row){found=true;const n=strainValue(row.strain),a=SESSION_STRAIN&&SESSION_STRAIN[k];
+        if(a&&n!==null){if(a.count<=1)delete SESSION_STRAIN[k];else SESSION_STRAIN[k]={sum:Math.max(0,a.sum-n),count:a.count-1};}}
+      HIST[k]=HIST[k].filter(w=>w.id!==id);
+    });
+    // An older workout may be outside the 40 visible history rows; refresh the totals rather than guessing.
+    if(!found)SESSION_STRAIN=null;
     persist(); render();
     const pending=loadingProgram; if(pending) pending.then(()=>load()); else load();
   }
@@ -2031,9 +2066,9 @@
     return /kettlebell|\bkb\b/.test(labels)?'kettlebell':/mobility|stretch|yoga/.test(labels)?'mobility':/cardio|running|cycling|rowing/.test(labels)?'cardio':'dumbbell';
   }
   function workoutSessionCard(x){
-    const s=x.s,ps=parsed(s),m=minsOf(s,ps),difficulty=Number(s.difficulty);
+    const s=x.s,ps=parsed(s),m=minsOf(s,ps),difficulty=Number(s.difficulty),strain=sessionStrainLabel(s);
     const chip=(icon,label)=>'<span class="wo-chip">'+woIcon(icon,15)+esc(label)+'</span>';
-    return '<button class="wo-session" data-pa="sesOpen" data-pv="'+esc(x.v)+'"><span class="wo-session-top"><span class="wo-session-icon">'+woIcon(workoutCardIcon(s),30)+'</span><span class="wo-session-copy"><span class="wo-session-title">'+esc(s.name)+'</span><span class="wo-session-desc">'+esc(summaryOf(s,ps))+'</span></span><span class="wo-session-chev">'+ic('chev',19)+'</span></span><span class="wo-meta">'+(m>0?chip('clock','~'+Math.round(m)+' min'):'')+(difficulty>=1&&difficulty<=5?chip('bars','Difficulty '+difficulty+'/5'):'')+'</span></button>';
+    return '<button class="wo-session" data-pa="sesOpen" data-pv="'+esc(x.v)+'"><span class="wo-session-top"><span class="wo-session-icon">'+woIcon(workoutCardIcon(s),30)+'</span><span class="wo-session-copy"><span class="wo-session-title">'+esc(s.name)+'</span><span class="wo-session-desc">'+esc(summaryOf(s,ps))+'</span></span><span class="wo-session-chev">'+ic('chev',19)+'</span></span><span class="wo-meta">'+(m>0?chip('clock','~'+Math.round(m)+' min'):'')+(difficulty>=1&&difficulty<=5?chip('bars','Difficulty '+difficulty+'/5'):'')+(strain?chip('cardio',strain):'')+'</span></button>';
   }
   // The Workout tab: a workout in progress (or today's plan, Planner users only), Start workout, then the session library.
   function workoutTab() {

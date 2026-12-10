@@ -1,0 +1,21 @@
+// node tests/session-strain.test.js
+const assert=require('assert'),fs=require('fs');
+const read=n=>fs.readFileSync(__dirname+'/../'+n,'utf8'),backend=read('apps-script/Program.gs'),p=read('prog.js');
+const calc=new Function(backend.slice(backend.indexOf('function progStrainStats_('),backend.indexOf('function progState_('))+';return progStrainStats_;')();
+const rows=Array.from({length:45},(_,i)=>({id:'w'+i,pid:i%2?'p1':'p2',strain:10}));
+rows.push({id:'zero',strain:0},{id:'high',strain:20},{id:'null',strain:null},{id:'missing'},{id:'blank',strain:' '},{id:'bad',strain:'bad'},{id:'range',strain:22},{id:'w0',strain:20});
+const stat=calc({s1:rows,s2:[{id:'x',strain:null}],s3:[{id:'z',strain:'10.6'}]});
+assert.equal(stat.s1.count,47);assert.equal(stat.s1.sum,470);assert(!stat.s2);assert.equal(stat.s3.sum,10.6);
+assert(backend.indexOf('var strainStats=progStrainStats_(hist)')<backend.indexOf('hist[k].slice(0, 40)'));
+assert(backend.includes('it.progId && it.whoop && it.strain != null'));
+const source=p.slice(p.indexOf('  function strainValue('),p.indexOf('  function lastBy('));
+const ui=(stats,hist)=>new Function('SESSION_STRAIN','HIST',source+';return {sessionStrain,sessionStrainLabel,sessionStrainDetail};')(stats,hist);
+const live=ui(stat,{s1:rows.slice(0,40)});
+assert.deepStrictEqual(live.sessionStrain('s1'),{average:'10.0',count:47,recent:false});
+assert.equal(live.sessionStrainLabel({id:'s3'}),'Avg strain 10.6');assert(live.sessionStrainDetail('s3').includes('1 measured workout'));assert(live.sessionStrainDetail('s1').includes('47 measured workouts'));
+assert.equal(live.sessionStrainLabel({id:'s2'}),'');assert(live.sessionStrainDetail('s2').includes('no WHOOP readings yet'));
+const cached=ui(null,{s1:rows.slice(0,40),s3:[{id:'z',strain:'10.6'},{id:'n',strain:null}]});
+assert.equal(cached.sessionStrainLabel({id:'s1'}),'Recent avg strain 10.0');assert.equal(cached.sessionStrainLabel({id:'s3'}),'Avg strain 10.6');assert.equal(cached.sessionStrain('s3').count,1);
+assert.equal(ui({}, {s3:[{id:'z',strain:10.6}]}).sessionStrain('s3'),null);
+assert(p.includes('strainStats: SESSION_STRAIN'));assert(p.includes('SESSION_STRAIN=p.strainStats||null'));assert(p.includes('SESSION_STRAIN=cached.strainStats||null'));
+console.log('Session strain checks passed');
