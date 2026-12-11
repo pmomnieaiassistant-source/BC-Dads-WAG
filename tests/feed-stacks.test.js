@@ -14,4 +14,8 @@ assert.deepStrictEqual(pos(200,300,180,48,400,800),{left:110,top:240});
 assert.deepStrictEqual(pos(2,20,180,48,400,800),{left:12,top:32});
 assert.deepStrictEqual(pos(398,790,180,48,400,800),{left:208,top:730});
 assert(html.includes("},500);"));assert(html.includes("clearHold(d)"));
+// Summary buttons must not fall back to a light native iOS button background.
+const summaryStyle=html.match(/\.stkl button\s*\{([^}]+)\}/)[1];
+for(const declaration of ['-webkit-appearance:none','appearance:none','background:var(--bg)','color:var(--text)','border:1px solid var(--line2)']) assert(summaryStyle.includes(declaration));
+assert(html.includes('data-a="stkGo"'));
 console.log('Feed stack checks passed');

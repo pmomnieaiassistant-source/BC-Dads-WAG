@@ -289,7 +289,10 @@ nav.tabs button.on{color:var(--lime)}
 .stkd i{width:6px;height:6px;border-radius:50%;background:var(--line2)}
 .stkd i.on{background:var(--lime)}
 .stkl{display:flex;flex-direction:column;gap:4px;margin-top:2px}
-.stkl button{text-align:left;font-size:14px;color:var(--text);padding:2px 0}.tag.u-lapsed{background:#2A2410;color:var(--gold);border-color:#2A2410}
+.stkl button{-webkit-appearance:none;appearance:none;display:block;width:100%;min-height:36px;text-align:left;font-size:14px;line-height:1.35;color:var(--text);background:var(--bg);border:1px solid var(--line2);border-radius:10px;padding:6px 10px;overflow-wrap:anywhere}
+.stkl button:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.stkl button:active{border-color:var(--lime)}
+.tag.u-lapsed{background:#2A2410;color:var(--gold);border-color:#2A2410}
 .tag.u-texting{background:#2A1C0E;color:var(--orange);border-color:#7A4A16}.tag.u-never{background:#261414;color:var(--red);border-color:#261414}
 .amenu>button{display:flex;align-items:center;gap:12px;width:100%;text-align:left;background:none;border:0;border-bottom:1px solid #22262C;padding:14px;color:inherit}
 .amenu>button:last-child{border-bottom:0}.amenu svg{flex:none;color:var(--dim)}
