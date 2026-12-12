@@ -172,6 +172,13 @@ td.wk{color:var(--lime);font-weight:700}
 .list{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden}
 .neg{color:var(--red)}.pos{color:var(--lime)}
 .strip{display:flex;gap:5px;flex-wrap:wrap}
+.week-workouts{border-top:1px solid var(--line);min-width:0}
+.week-workout-head{display:flex;justify-content:space-between;color:var(--dim);font-size:10px;font-weight:700;letter-spacing:.06em;padding:10px 0 4px}
+.week-workout-line{display:flex;align-items:center;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px;min-width:0}
+.week-workout-date{flex:0 0 62px;color:var(--dim);white-space:nowrap}
+.week-workout-title{flex:1;min-width:0;overflow-wrap:anywhere;line-height:1.35}
+.week-workout-title .sub{font-size:11px}
+.week-workout-strain{flex:0 0 36px;text-align:right;color:var(--lime);font-variant-numeric:tabular-nums}
 .sq{width:26px;height:26px;border-radius:7px;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;background:#24272C;color:#7C838E}
 .sq.complete{background:#1E3320;color:#9BE29F}.sq.eliminated{background:#451E1E;color:#FFC7C2}.sq.eligible{background:#33301B;color:#F3E08A}.sq.dormie{background:#4A3013;color:#FFD9A8}
 .bgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
@@ -1043,17 +1050,45 @@ h2.h{font-size:18px}
   }
 
   // ---------- tabs ----------
+  // Current-week credit ledger, independent of the global feed's post limit.
+  function myWeekRows(S, w) {
+    var rows = Array.isArray(S.weekWorkouts) ? S.weekWorkouts.slice() : (S.feed || []).filter(function(it) { return it.kind === 'w' && it.ok; });
+    if (Array.isArray(S.weekWorkouts)) rows = rows.concat((S.feed || []).filter(function(it) { return it.kind === 'w' && it.ok && it.pending; }));
+    var seen = Object.create(null), covered = Object.create(null);
+    rows = rows.filter(function(it) {
+      if (it.pid !== S.me.pid || !it.date || it.date < w.start || it.date > w.end || it.date > S.week.today || seen[it.id]) return false;
+      seen[it.id] = true; covered[it.date] = true; return true;
+    });
+    var credits = (S.credits || {})[S.me.pid] || {};
+    Object.keys(credits).forEach(function(date) {
+      if (date >= w.start && date <= w.end && date <= S.week.today && !covered[date]) rows.push({id:'credit_'+date,date:date,pid:S.me.pid,activity:'Workout credited',strain:null,minutes:null,creditOnly:true});
+    });
+    return rows.sort(function(a,b) { return a.date.localeCompare(b.date) || String(a.ts||'').localeCompare(String(b.ts||'')); });
+  }
+  function myWeekWorkoutList(w) {
+    var rows = myWeekRows(S,w);
+    if (!rows.length) return '<p class="sub" style="font-size:13px;margin:0">No qualifying workouts recorded this week yet.</p>';
+    return '<div class="week-workouts" aria-label="Workouts counting toward your week"><div class="week-workout-head"><span>DATE / WORKOUT</span><span>STRAIN</span></div>' + rows.map(function(it) {
+      var title = it.name || (it.prog && it.prog.name) || (it.detail && it.detail.title) || nice(it.activity || 'Workout');
+      var strain = it.strain != null && it.strain !== '' && isFinite(Number(it.strain)) ? Number(it.strain).toFixed(1) : '—';
+      var meta = it.minutes != null ? ' · ' + it.minutes + 'm' : '';
+      if (it.pending) meta += ' · Saving';
+      if (it.creditOnly) meta += ' · Details unavailable';
+      return '<div class="week-workout-line"><span class="week-workout-date">' + esc(dayLabel(it.date)) + '</span><span class="week-workout-title">' + esc(title) + '<span class="sub">' + esc(meta) + '</span></span><b class="week-workout-strain">' + esc(strain) + '</b></div>';
+    }).join('') + '</div><span class="sub" style="font-size:11px">Multiple workouts on one day count as one workout day. — = no strain data.</span>';
+  }
   function myWeekCard() {
     var w = S.matrix[S.week.current - 1]; if (!w) return '';
     var c = cellOf(w, S.me.pid); if (!c) return '';
     var dots = ''; for (var i = 0; i < S.rules.minDays; i++) dots += '<span class="dot' + (i < c.count ? ' f' : '') + '"></span>';
     var text = { complete: 'Done   you are in the money', eligible: c.count + ' of ' + S.rules.minDays + ' done   ' + c.needed + ' to go', dormie: 'DORMIE   work out every day left', eliminated: 'Buying the bet this week (' + money(c.fine || 0) + ')', exempt: 'Week off', inactive: 'Inactive' }[c.status];
     var row = '<div class="row between"><div class="col"><span class="sub">Your week</span><b>' + esc(text) + '</b></div><div class="dots" role="img" aria-label="' + c.count + ' of ' + S.rules.minDays + '">' + dots + '</div></div>';
+    row += myWeekWorkoutList(w);
     // Easy mode: always one tap away, even when the splash was skipped (logs a 30 minute easy workout for today).
     if (S.me.easy) return '<section class="card col" style="gap:12px">' + row + (easyLoggedToday()
       ? '<button class="btn" disabled style="background:transparent;color:var(--lime);border:1.5px solid var(--lime)">Logged today \u2713</button>'
       : '<button class="btn" data-a="easyLog">Log workout</button>') + '</section>';
-    return '<section class="card row between">' + row.slice('<div class="row between">'.length, -'</div>'.length) + '</section>';
+    return '<section class="card col" style="gap:12px">' + row + '</section>';
   }
   // Easy mode: on every tab, a quick way to switch it off.
   function easyBanner() {
@@ -1816,6 +1851,7 @@ h2.h{font-size:18px}
     var w = { connected: ['Connected', 'pos'], reconnect: ['Disconnected   reconnect', 'neg'], none: ['Not connected', ''] }[S.me.whoop];
     var h = '<section class="card col" style="gap:12px"><div class="row">' + avatar(S.me.pid) + '<div class="col grow" style="gap:1px"><b style="font-size:18px">' + esc(S.me.name) + '</b><span class="sub">' + esc(S.week.label) + '</span></div></div>' +
       '<button class="btn ghost" data-a="profile" data-id="' + esc(S.me.pid) + '">View my profile and badges</button></section>';
+    h += myWeekCard();
     if (canEditAvatar(S.me.pid)) h += '<button class="card row between" data-a="avatarPick" data-id="' + esc(S.me.pid) + '" style="width:100%;text-align:left"><span class="grow">Change profile picture</span>' + CHEV + '</button>';
     var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
     h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';

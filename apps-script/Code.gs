@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.34';
+var V7_VERSION = '10.35';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -2430,7 +2430,7 @@ function whoopDetail_(w) {
 }
 
 // Builds feed items. onlyPid = one person's posts (for profiles); limit = how many to return.
-function feedItems_(me, ctx, onlyPid, limit) {
+function feedItems_(me, ctx, onlyPid, limit, weekWorkouts) {
   var showAll = isTrue_(ctx.settings.feed_show_all_whoop);
   var adminMe = isAdmin_(me, ctx.settings);
 
@@ -2552,6 +2552,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
 
   var alias = {};
   var items = [], progMap = null;
+  var currentWeek = weekWorkouts && ctx.matrix && ctx.matrix[ctx.currentWeek - 1];
   ctx.workouts.forEach(function(w) {
     var p = ctx.byPid[w.participant_id];
     if (!p || !w._date) return;
@@ -2598,6 +2599,13 @@ function feedItems_(me, ctx, onlyPid, limit) {
       canDelete: src === 'app' && (w.participant_id === me.pid || adminMe),
       canEdit: mineThisWeek || adminMe ? (src === 'whoop' || src === 'strava' ? 'note' : (src === 'app' || adminMe ? 'full' : '')) : ''
     });
+    // Capture qualifying merged sessions before truncating the global feed.
+    if (currentWeek && w.participant_id === me.pid && w._date >= currentWeek.start && w._date <= currentWeek.end && w._date <= ctx.today &&
+        (w._ok || (ww && ww._ok) || (sv && sv._ok) || (echo && echo._ok))) {
+      var item = items[items.length - 1];
+      weekWorkouts.push({ id:item.id, pid:item.pid, date:item.date, ts:item.ts, activity:item.activity,
+        name:item.prog && item.prog.name || item.detail && item.detail.title || '', minutes:item.minutes, strain:item.strain, ok:true });
+    }
   });
   readTable_(TAB.EVENTS).forEach(function(e) {
     if (e.type === 'post' || e.type === 'wall') actBump_(ctx, e.participant_id, e.created_at);
@@ -2664,7 +2672,7 @@ function feedItems_(me, ctx, onlyPid, limit) {
   return items;
 }
 
-function buildFeed_(me, ctx) { return feedItems_(me, ctx, '', 150); }
+function buildFeed_(me, ctx, weekWorkouts) { return feedItems_(me, ctx, '', 150, weekWorkouts); }
 
 // One person's page: all their posts plus their comment wall.
 function buildProfile_(me, ctx, pid) { return withReadCache_(function() { return buildProfileCore_(me, ctx, pid); }); }
@@ -2937,6 +2945,7 @@ function buildStateCore_(me, ctx) {
   var bank = computeBank_(ctx);
   var ch = computeChallenges_(me, ctx);
   var extras = computeBadges_(ctx, bank, ch);
+  var weekWorkouts = [];
   return {
     version: V7_VERSION, now: nowIso_(),
     lastSync: str_(PropertiesService.getScriptProperties().getProperty('LAST_SYNC_AT')),
@@ -2950,7 +2959,8 @@ function buildStateCore_(me, ctx) {
     people: ctx.people.map(function(p) { return { pid: p.pid, name: p.name, initials: p.initials, active: p.active, whoop: whoopStatus_(p.pid) }; }),
     matrix: ctx.matrix,
     credits: ctx.credits,
-    feed: buildFeed_(me, ctx),
+    feed: buildFeed_(me, ctx, weekWorkouts),
+    weekWorkouts: weekWorkouts,
     seen: seenAll_(ctx),
     updates: updatesFor_(me),
     bets: sbState_(me, ctx, sbData_(ctx)),

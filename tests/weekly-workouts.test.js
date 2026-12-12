@@ -1,0 +1,20 @@
+// node tests/weekly-workouts.test.js
+const assert=require('assert'),fs=require('fs');
+const html=fs.readFileSync(__dirname+'/../index.html','utf8');
+const backend=fs.readFileSync(__dirname+'/../apps-script/Code.gs','utf8');
+const source=html.slice(html.indexOf('  function myWeekRows('),html.indexOf('  function myWeekCard('));
+const w={start:'2026-12-07',end:'2026-12-13'};
+const item=(id,date,pid='me',extra={})=>({id,date,pid,kind:'w',ok:true,activity:'Strength',...extra});
+const S={me:{pid:'me'},week:{today:'2026-12-12'},credits:{me:{'2026-12-07':['app'],'2026-12-08':['sms']}},weekWorkouts:[item('one','2026-12-07'),item('two','2026-12-07'),item('one','2026-12-07'),item('other','2026-12-07','them'),item('past','2026-12-06'),item('future','2026-12-13')],feed:[item('pending','2026-12-10','me',{pending:true}),item('noncredit','2026-12-11','me',{ok:false})]};
+const {myWeekRows,myWeekWorkoutList}=new Function('S','esc','dayLabel','nice',source+';return {myWeekRows,myWeekWorkoutList};')(S,x=>String(x).replace(/</g,'&lt;'),x=>x,x=>x);
+assert.deepStrictEqual(myWeekRows(S,w).map(x=>x.id),['one','two','credit_2026-12-08','pending']);
+assert(myWeekWorkoutList(w).includes('Details unavailable'));
+assert(myWeekWorkoutList(w).includes('Saving'));
+S.weekWorkouts=[item('strain','2026-12-07','me',{strain:0,minutes:30,name:'<name>'})];
+assert(myWeekWorkoutList(w).includes('0.0'));
+assert(myWeekWorkoutList(w).includes('&lt;name>'));
+delete S.weekWorkouts;assert(myWeekRows(S,w).some(x=>x.id==='pending'));assert(!myWeekRows(S,w).some(x=>x.id==='noncredit'));
+assert(backend.indexOf('weekWorkouts.push(')<backend.indexOf('items = items.slice(0, limit)'));
+assert(backend.includes("feed: buildFeed_(me, ctx, weekWorkouts)"));
+assert(html.includes('row += myWeekWorkoutList(w);'));
+assert(html.includes('h += myWeekCard();'));
