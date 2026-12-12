@@ -589,6 +589,65 @@ h2.h{font-size:18px}
     back: '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>'
   };
 
+  // First-party, allowlisted usage counters, uploaded separately from interactive requests.
+  var metricKeys = ["pages.feed","pages.tracker","pages.ledger","pages.workout","pages.challenges","pages.me","pages.planner","pages.blocks","pages.sessions","features.profile","features.badge","features.week","features.bet_detail","features.pot_detail","features.challenge_detail","features.connections","features.settings","features.session_detail","features.exercise_guide","features.exercise_library","features.session_builder","features.plan_builder","features.guided_start","features.guided_log","features.manual_log","features.post","features.comment","features.reaction","features.photo","features.bet_create","features.bet_place","features.challenge_join","features.challenge_create","features.challenge_check","features.pot_join","features.pot_create","features.payment","features.weight","features.sync","features.feedback","features.ai_import","features.ai_plan"], metricKey = '', metricCounts = {}, metricBatch = null, metricBusy = false, metricTimer = null, metricPage = '', metricSheet = '';
+  function metricAccount() {
+    if (!KEY || !S || !S.me) return false;
+    if (metricKey !== KEY) { metricKey=KEY; metricCounts={}; metricBatch=null; metricPage=''; metricSheet=''; }
+    return true;
+  }
+  function metricSchedule(ms) {
+    if(metricTimer) return;
+    metricTimer=setTimeout(function(){metricTimer=null;metricFlush();},ms);
+  }
+  function metricTrack(key) {
+    if (document.hidden || metricKeys.indexOf(key) < 0 || !metricAccount()) return;
+    metricCounts[key]=Math.min(100,(metricCounts[key]||0)+1);
+    metricSchedule(15000);
+  }
+  function metricFlush() {
+    if (!metricAccount() || metricBusy) return;
+    if (!metricBatch && Object.keys(metricCounts).length) {
+      metricBatch={batch:Date.now().toString(36)+'_'+Math.random().toString(36).slice(2)+'_'+Math.random().toString(36).slice(2),counts:metricCounts};
+      metricCounts={};
+    }
+    if (!metricBatch) return;
+    var batch=metricBatch, requestKey=KEY;
+    metricBusy=true;
+    var ctl=window.AbortController?new AbortController():null;
+    var timeout=setTimeout(function(){if(ctl)ctl.abort();},20000);
+    fetch(API_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({k:requestKey,action:'usageTrack',batch:batch.batch,counts:batch.counts}),redirect:'follow',keepalive:true,signal:ctl?ctl.signal:undefined})
+      .then(function(r){return r.json();}).then(function(j){if(j&&j.ok&&metricKey===requestKey&&metricBatch===batch)metricBatch=null;})
+      .catch(function(){}).then(function(){clearTimeout(timeout);metricBusy=false;if(metricBatch||Object.keys(metricCounts).length)metricSchedule(30000);});
+  }
+  function metricVisible() {
+    if(document.hidden||!metricAccount())return;
+    var t=top();
+    if(!t){
+      var page=ui.tab==='tracker'&&ui.trSeg==='ledger'?'ledger':ui.tab;
+      if(page!==metricPage){metricPage=page;metricTrack('pages.'+page);}
+      metricSheet='';
+      return;
+    }
+    var id=sheetKey(t);
+    if(id===metricSheet)return;
+    metricSheet=id;
+    var name={profile:'profile',badge:'badge',week:'week',betd:'bet_detail',pot:'pot_detail',chal:'challenge_detail',connections:'connections',settings:'settings'}[t.t];
+    if(name)metricTrack('features.'+name);
+  }
+  function metricSuccess(action,data,j) {
+    var name={post:'post',comment:'comment',react:'reaction',photoAdd:'photo',betPropose:'bet_create',betPlace:'bet_place',chalJoin:'challenge_join',join:'challenge_join',chalCreate:'challenge_create',chalAnswer:'challenge_check',potJoin:'pot_join',potCreate:'pot_create',payment:'payment',weight:'weight',syncNow:'sync',feedback:'feedback'}[action];
+    if(action==='logWorkout')name=data&&data.progId?'guided_log':'manual_log';
+    if(action==='progImport'&&!j.noAi&&!(data&&data.describe))name='ai_import';
+    if(action==='progPlan'&&!j.noAi)name='ai_plan';
+    if(name)metricTrack('features.'+name);
+  }
+  document.addEventListener('visibilitychange',function(){
+    if(document.hidden){metricFlush();}
+    else {metricPage='';metricSheet='';metricVisible();metricSchedule(15000);}
+  });
+  window.addEventListener('pagehide',metricFlush);
+
   // ---------- server ----------
   function api(action, data, quiet, opts) {
     opts = opts || {};
@@ -621,6 +680,7 @@ h2.h{font-size:18px}
           if (j.error === 'bad_key') { photoState = null; photoDraft = null; photoKey = ''; photoPending = null; S = null; closeAll(); lsSet(PHOTO_CACHE,''); lsSet('bcd_state', ''); KEY = ''; lsSet('bcd_key', ''); renderSheet(); renderKeyScreen('That code was not recognized.'); return null; }
           toast(j.error || 'Something went wrong.', true); return null;
         }
+        metricSuccess(action, data, j);
         if (keep) { S = j.state; easyPinApply(); lsSet('bcd_state', JSON.stringify(S)); }
         if (j.profilePhotos && S) j._missingAvatars = applyPhotoState(j, requestKey, n, photoCandidate);
         // Protocol 2: no image work on the critical state-refresh path. Legacy servers still return the full map.
@@ -638,6 +698,7 @@ h2.h{font-size:18px}
   var apiSeq = 0, apiApplied = 0, spinCount = 0, lockCount = 0;
   // What the workout program (prog.js) may use from the app.
   window.WAG = {
+    trackUsage: metricTrack,
     api: function (a, d, q) { return api(a, d, q); }, toast: function (m, e) { toast(m, e); },
     render: function () { if (S && !typing()) render(); }, myName: function () { return S && S.me ? S.me.name : ''; },
     myPid: function(){return S&&S.me?S.me.pid:'';},
@@ -1544,6 +1605,36 @@ h2.h{font-size:18px}
     var day = Math.round((new Date(new Date().toDateString()) - new Date(d.toDateString())) / 86400000);
     return (day === 0 ? 'Today' : day === 1 ? 'Yesterday' : day < 7 ? d.toLocaleDateString(undefined, { weekday: 'short' }) : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })) + ' ' + t;
   }
+  // Usage ranking, by actual page entries and recorded feature actions; refreshes are not page visits.
+  var usagePeriod='d30', usageMember='all';
+  function usageRankRows(metrics,group,period,member) {
+    return Object.keys(metrics.catalog[group]||{}).map(function(key){
+      var count=0,users=0,k=group+'.'+key;
+      Object.keys(metrics.people||{}).forEach(function(pid){
+        if(member!=='all'&&pid!==member)return;
+        var n=(metrics.people[pid][period]||{})[k]||0;
+        count+=n;if(n>0)users++;
+      });
+      return {label:metrics.catalog[group][key],count:count,users:users};
+    }).sort(function(a,b){return b.count-a.count||a.label.localeCompare(b.label);});
+  }
+  function usageBreakdown(A,rows) {
+    var m=A.usageMetrics;
+    if(!m||!m.catalog)return '<article class="card col"><b>Page & feature usage</b><span class="sub">Available after the analytics backend is updated.</span></article>';
+    if(usageMember!=='all'&&!rows.some(function(r){return r.pid===usageMember;}))usageMember='all';
+    var options='<option value="all">All active members</option>'+rows.slice().sort(function(a,b){return a.name.localeCompare(b.name);}).map(function(r){return '<option value="'+esc(r.pid)+'"'+(usageMember===r.pid?' selected':'')+'>'+esc(r.name)+'</option>';}).join('');
+    var h='<article class="card col" style="gap:12px"><div class="row between"><b style="font-size:17px">Page &amp; feature usage</b><button class="pill" data-a="usageRefresh">Refresh</button></div>'+
+      '<div class="row" style="gap:8px"><button class="pill'+(usagePeriod==='d7'?' lime':'')+'" data-a="usagePeriod" data-id="d7">7 days</button><button class="pill'+(usagePeriod==='d30'?' lime':'')+'" data-a="usagePeriod" data-id="d30">30 days</button><select id="usageMember" aria-label="Member" style="min-width:0;flex:1">'+options+'</select></div>'+
+      '<span class="sub" style="font-size:12px">'+(m.since?'Tracking since '+esc(dayLabel(m.since))+'; only new activity is measured.':'Tracking starts with the updated app. No activity received yet.')+' Counts are ranked most to least. Restricted features may not be available to every member.</span>';
+    ['pages','features'].forEach(function(group){
+      var ranked=usageRankRows(m,group,usagePeriod,usageMember), max=Math.max(1,ranked[0]?ranked[0].count:0);
+      h+='<div class="row between"><b>'+(group==='pages'?'Pages visited':'Features used')+'</b><span class="sub" style="font-size:11px">'+(group==='pages'?'Visits':'Events')+(usageMember==='all'?' / members':'')+'</span></div>';
+      h+=ranked.map(function(r){return '<div class="col" style="gap:4px"><div class="row between" style="font-size:13px"><span>'+esc(r.label)+'</span><span style="font-variant-numeric:tabular-nums"><b>'+r.count+'</b>'+(usageMember==='all'?' <span class="sub">/ '+r.users+'</span>':'')+'</span></div><div style="height:5px;background:var(--line,#34383f);border-radius:4px;overflow:hidden"><div style="height:100%;width:'+Math.round(100*r.count/max)+'%;background:var(--lime);border-radius:4px"></div></div></div>';}).join('');
+    });
+    return h+'<span class="sub" style="font-size:12px">Page entries exclude automatic refreshes. Feature events include openings and successful app actions; no workout details, messages, photos or search text are collected here. Offline or abruptly closed apps may miss events.</span></article>';
+  }
+  document.addEventListener('change',function(e){if(e.target.id==='usageMember'){usageMember=e.target.value;renderSheet();}});
+
   function usageSheet() {
     var A = ui.adm; if (!A) return sheetWrap('Usage', '<div class="empty">Loading\u2026</div>', '');
     var rows = A.usage.filter(function (r) { return r.active; }), n = rows.length;
@@ -1557,6 +1648,7 @@ h2.h{font-size:18px}
     var nWh = rows.filter(function (r) { return r.whoop === 'connected'; }).length, reWh = rows.filter(function (r) { return r.whoop === 'reconnect'; });
     h += '<p class="sub" style="font-size:13px">WHOOP connected: <b>' + nWh + ' of ' + n + '</b>' + (reWh.length ? ' · needs reconnecting: ' + reWh.map(function (r) { return esc(r.name); }).join(', ') : '') + '</p>';
     h += '<p class="sub" style="font-size:13px">On easy mode: <b>' + nEasy + ' of ' + n + '</b>' + (nEasy ? ' (' + rows.filter(function (r) { return r.easy; }).map(function (r) { return esc(r.name); }).join(', ') + ')' : '') + '</p>';
+    h += usageBreakdown(A,rows);
     var order = { texting: 0, never: 1, lapsed: 2, active: 3 };
     rows.sort(function (a, b) { return order[a.status] - order[b.status] || (b.last || '').localeCompare(a.last || '') || a.name.localeCompare(b.name); });
     h += rows.map(function (r) {
@@ -2287,6 +2379,7 @@ h2.h{font-size:18px}
     view.innerHTML = open ? '' : easyBanner() + { feed: viewFeed, tracker: viewTracker, workout: viewWorkout, challenges: viewChallenges, me: viewMe }[ui.tab]();
     if (!open && ui.tab === 'feed') restoreStacks();
     renderSheet();
+    metricVisible();
   }
 
   // ---------- actions ----------
@@ -2535,7 +2628,7 @@ h2.h{font-size:18px}
       if (!S.me.admin) return;
       api('adminUsage', {}, true).then(function (j) {
         if (!j) return;
-        ui.adm = { usage: j.usage || [], feedback: j.feedback || [], scrub: j.scrub || [], scrubKey: !!j.scrubKey, scrubMode: j.scrubMode || 'apply' }; renderSheet();
+        ui.adm = { usage: j.usage || [], usageMetrics: j.usageMetrics || null, feedback: j.feedback || [], scrub: j.scrub || [], scrubKey: !!j.scrubKey, scrubMode: j.scrubMode || 'apply' }; renderSheet();
       });
     },
     photoPick: function (id) {
@@ -2719,10 +2812,12 @@ h2.h{font-size:18px}
       ui.adm = null; pushSheet({ t: 'admin' });
       api('adminUsage', {}, true).then(function (j) {
         if (!j) { toast('Could not load the admin data.', true); return; }
-        ui.adm = { usage: j.usage || [], feedback: j.feedback || [], scrub: j.scrub || [], scrubKey: !!j.scrubKey, scrubMode: j.scrubMode || 'apply' }; renderSheet();
+        ui.adm = { usage: j.usage || [], usageMetrics: j.usageMetrics || null, feedback: j.feedback || [], scrub: j.scrub || [], scrubKey: !!j.scrubKey, scrubMode: j.scrubMode || 'apply' }; renderSheet();
       });
     },
-    adminUsage: function () { pushSheet({ t: 'usage' }); },
+    adminUsage: function () { pushSheet({ t: 'usage' }); ACT.usageRefresh(); },
+    usagePeriod: function(id){usagePeriod=id==='d7'?'d7':'d30';renderSheet();},
+    usageRefresh: function(){api('adminUsage',{},true).then(function(j){if(!j||!ui.adm)return;ui.adm.usage=j.usage||[];ui.adm.usageMetrics=j.usageMetrics||null;if(top()&&top().t==='usage')renderSheet();});},
     adminScrub: function () { pushSheet({ t: 'scrub' }); },
     scrubUndo: function (id) {
       if (!confirm('Put these back as separate workouts? Claude will not merge them again.')) return;

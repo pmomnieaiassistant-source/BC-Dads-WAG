@@ -1,0 +1,25 @@
+// node tests/usage-metrics.test.js
+const assert=require('assert'),fs=require('fs');
+const src=fs.readFileSync(__dirname+'/../apps-script/UsageMetrics.gs','utf8');
+const date=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*86400000).toISOString().slice(0,10);
+const {usageEventCounts_,usageMetricsSummary_}=new Function('addDays_','isoOf_',src+';return {usageEventCounts_,usageMetricsSummary_};')(date,s=>s);
+assert.deepStrictEqual(usageEventCounts_({'pages.feed':3,'features.comment':101,'pages.nope':4,'features.reaction':-1,'pages.me':1.5,'pages.workout':'2'}),{'pages.feed':3,'features.comment':100});
+const ctx={today:'2026-12-12',tz:'America/New_York',people:[{pid:'a',active:true},{pid:'b',active:true},{pid:'c',active:false}]};
+const row=(id,pid,day,counts)=>({batch_id:id,participant_id:pid,day,counts_json:JSON.stringify(counts)});
+const r=[row('1','a','2026-12-12',{'pages.feed':3}),row('1','a','2026-12-12',{'pages.feed':3}),row('2','a','2026-12-06',{'pages.feed':1}),row('3','a','2026-12-05',{'pages.feed':2}),row('4','b','2026-12-12',{'features.comment':2}),row('5','c','2026-12-12',{'pages.feed':99}),row('6','a','2026-11-12',{'pages.me':5}),row('7','a','2026-12-13',{'pages.feed':99})];
+const m=usageMetricsSummary_(ctx,r);
+assert.equal(m.people.a.d7['pages.feed'],4);
+assert.equal(m.people.a.d30['pages.feed'],6);
+assert.equal(m.people.b.d7['features.comment'],2);
+assert.equal(m.people.a.d30['pages.me'],undefined);
+assert.equal(m.people.c,undefined);
+const html=fs.readFileSync(__dirname+'/../index.html','utf8');
+const rank=new Function(html.slice(html.indexOf('  function usageRankRows('),html.indexOf('  function usageBreakdown('))+';return usageRankRows;')();
+assert.equal(rank(m,'pages','d30','all')[0].label,'Feed');
+assert.equal(rank(m,'pages','d30','all')[0].users,1);
+assert.equal(rank(m,'pages','d30','b')[0].count,0);
+assert(rank(m,'features','d30','all').some(x=>x.count===0));
+const code=fs.readFileSync(__dirname+'/../apps-script/Code.gs','utf8');
+assert(code.indexOf("if (!me) return { ok: false, error: 'bad_key' };")<code.indexOf("return usageTrack_(me, req)"));
+assert(code.includes('usageMetrics: usageMetrics_(actx)'));
+console.log('Usage metric tests passed');

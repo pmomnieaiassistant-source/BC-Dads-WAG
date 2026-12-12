@@ -301,6 +301,7 @@
     rememberGuide(o,j);
   }
   function openExerciseGuide(name){
+    if(W()&&W().trackUsage)W().trackUsage('features.exercise_guide');
     const st={name,card:null,image:'',error:''},o=openOv({kind:'exercise-guide-sheet',render:()=>exerciseGuideHtml(st)});
     o.ex=st;fetchGuide(o);
   }
@@ -650,6 +651,7 @@
     load();
     if (tab) PSUB = tab;
     const ex = OV.find(o => o.prog); if (ex) { render(); return ex; }
+    if(W()&&W().trackUsage)W().trackUsage('pages.'+curTab());
     return openOv({
       full: true, live: true, prog: true,
       render: () => {
@@ -662,7 +664,7 @@
     });
   }
   const openSessions = () => openProgram('sessions');
-  A.psub = k => { PSUB = k; LS.set('psub', k); render(); };
+  A.psub = k => { const old=curTab(); PSUB = k; LS.set('psub', k); if(curTab()!==old&&W()&&W().trackUsage)W().trackUsage('pages.'+curTab()); render(); };
   A.progMenu = () => menu('Planner', [
     curTab() === 'planner' ? { label: 'Save this week as a block', a: 'saveAsBlock' } : null,
     curTab() === 'planner' && weekRow(PW) ? { label: 'Unlink this week from its block', a: 'unlinkWeek' } : null,
@@ -673,7 +675,7 @@
     { label: 'Refresh', a: 'reload' }
   ]);
   A.reload = () => load();
-  A.exLibrary = () => exerciseLibrary();
+  A.exLibrary = () => {if(W()&&W().trackUsage)W().trackUsage('features.exercise_library');exerciseLibrary();};
   A.exGuide = name => openExerciseGuide(name);
   A.exRetry = (_,el) => {const o=ovOf(el);if(o&&o.ex)fetchGuide(o,true);};
   A.exBackfill = async (_,el) => {const o=ovOf(el);if(o.busy)return;o.busy=true;toast('Linking exercise guides…');try{const ok=await queueExerciseLinks(S.Sessions.slice());toast(ok?'Exercise links updated':'Some guides could not be linked. Try again.');}finally{o.busy=false;if(OV.includes(o))o.redraw();}};
@@ -704,6 +706,7 @@
       ${c.notes.map(n => `<div class="ln" style="color:var(--text)">${esc(n)}</div>`).join('')}</div>`).join('')}`).join('');
   }
   A.sesOpen = (id, el, e, ctx) => {
+    if(W()&&W().trackUsage)W().trackUsage('features.session_detail');
     load();
     openOv({
       full: true, live: true,
@@ -879,6 +882,7 @@
 
   // ----- import: paste anything, the AI writes it in the session format, preview, save -----
   A.sesImport = () => {
+    if(W()&&W().trackUsage)W().trackUsage('features.session_builder');
     const st = { raw: '', text: '', step: 'paste', note: '', mode: LS.get('addMode', 'ai') === 'form' ? 'form' : 'ai', form: newForm() };
     const o = openOv({
       full: true,
@@ -1040,6 +1044,7 @@
   // ----- import workout plan: the AI builds sessions, blocks and the weeks from any text; preview, then save all -----
   const nextMonday = () => addDays(mondayOf(today()), 7);
   A.planImport = () => {
+    if(W()&&W().trackUsage)W().trackUsage('features.plan_builder');
     const st = { raw: '', step: 'paste', plan: null, start: nextMonday(), busy: false };
     const o = openOv({
       full: true,
@@ -1295,6 +1300,7 @@
     loadExerciseIndex().catch(()=>{});
     const s = sessionId ? sesById(sessionId) : null;
     const p = snap || (s ? JSON.parse(JSON.stringify(parsed(s))) : { phases: [], notes: [] });
+    if(W()&&W().trackUsage)W().trackUsage('features.guided_start');
     ACT = { id: 'pw' + uid(), sessionId, key: s ? sessionKey(s.text) : '', name: name || (s && s.name) || 'Workout', date: today(), startAt: Date.now(), snap: p, exerciseRefs: s&&s.exerciseRefs?Object.assign({},s.exerciseRefs):{}, log: {}, notes: '' };
     if(window.WAGGuide&&allCards(p).length){ACT.guide={block:0,mode:'work',pausedMs:0,endAt:null};guideBeginBlock(0,Date.now(),true);}
     saveAct(); openActive();

@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.36';
+var V7_VERSION = '10.37';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -64,6 +64,7 @@ var HEAD = {
   Bank_Log: ['entry_id', 'created_at', 'type', 'participant_id', 'week', 'amount', 'note', 'status', 'confirmed_by', 'confirmed_at'],
   Challenge_Members: ['challenge', 'participant_id', 'joined_at'],
   Weights: ['participant_id', 'date', 'weight', 'created_at'],
+  Usage_Metrics: ['batch_id', 'participant_id', 'day', 'counts_json'],
   Run_Log: ['timestamp', 'source_mode', 'records_imported', 'notes'],
   Side_Bets: ['bet_id', 'created_at', 'proposer', 'type', 'status', 'prompt', 'label_a', 'label_b', 'subjects_a', 'subjects_b',
               'stat', 'line', 'question', 'n', 'scoring', 'period', 'period_start', 'period_end', 'date_from', 'date_to', 'week',
@@ -1174,6 +1175,7 @@ function handleApi_(req) {
   var me = null;
   if (key) readPeople_().forEach(function(p) { if (p.key && p.key === key && p.active) me = p; });
   if (!me) return { ok: false, error: 'bad_key' };
+  if (str_(req.action) === 'usageTrack') return usageTrack_(me, req);
   seenMark_(me);
   launchModeMark_(me, req.homeScreen);
 
@@ -1197,7 +1199,7 @@ function handleApi_(req) {
   if (action === 'adminUsage') {
     var actx = loadCtx_();
     if (!isAdmin_(me, actx.settings)) return { ok: false, error: 'Only the admin can see this.' };
-    return { ok: true, usage: buildUsage_(actx), feedback: feedbackList_(), scrub: scrubList_(actx), scrubKey: !!scrubKey_(), scrubMode: scrubMode_(actx) };
+    return { ok: true, usage: buildUsage_(actx), usageMetrics: usageMetrics_(actx), feedback: feedbackList_(), scrub: scrubList_(actx), scrubKey: !!scrubKey_(), scrubMode: scrubMode_(actx) };
   }
 
   // Workout programs (Program.gs): their own data, so no recalculation of the tracker.
