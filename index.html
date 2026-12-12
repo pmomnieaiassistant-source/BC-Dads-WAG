@@ -180,6 +180,11 @@ td.wk{color:var(--lime);font-weight:700}
 .week-workout-title .sub{font-size:11px}
 .week-workout-strain{flex:0 0 36px;text-align:right;color:var(--lime);font-variant-numeric:tabular-nums}
 .sq{width:26px;height:26px;border-radius:7px;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;background:#24272C;color:#7C838E}
+.profile-week-btn{border:0;padding:0;cursor:pointer;flex-shrink:0}
+.profile-week-btn[aria-pressed="true"]{box-shadow:inset 0 0 0 2px currentColor}
+.profile-week-btn:focus-visible{outline:2px solid var(--lime);outline-offset:2px}
+.profile-week-list .week-workouts{border-top:0}
+.profile-week-list .week-workout-line:last-child{border-bottom:0}
 .sq.complete{background:#1E3320;color:#9BE29F}.sq.eliminated{background:#451E1E;color:#FFC7C2}.sq.eligible{background:#33301B;color:#F3E08A}.sq.dormie{background:#4A3013;color:#FFD9A8}
 .bgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .bdg{min-height:74px;border-radius:14px;border:1px solid var(--line2);background:var(--bg);color:#7C838E;padding:8px 6px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:5px;font-size:12px;font-weight:700;text-align:center;line-height:1.2}
@@ -2000,6 +2005,40 @@ h2.h{font-size:18px}
 
   function badgeIcon(b) { return b.kind === 'title' || b.kind === 'weekly' ? IC.trophy : IC.medal; }
   function holds(b, pid) { return b.holders.filter(function (x) { return x.pid === pid; })[0] || null; }
+  // Profile workout audit: full season ledger from the profile endpoint, not the capped feed.
+  function profileWeekRows(state, profile, pid, w) {
+    var full = profile && Array.isArray(profile.workouts);
+    var rows = full ? profile.workouts.slice() : ((profile && profile.items) || []).concat(state.feed || []);
+    if (pid === state.me.pid) {
+      if (!full) rows = rows.concat(state.weekWorkouts || []);
+      rows = rows.concat((state.feed || []).filter(function(it) { return it.pending; }));
+    }
+    var seen = Object.create(null), covered = Object.create(null);
+    rows = rows.filter(function(it) {
+      if ((it.kind && it.kind !== 'w') || it.pid !== pid || !it.date || it.date < w.start || it.date > w.end || it.date > state.week.today || seen[it.id]) return false;
+      seen[it.id] = true; covered[it.date] = true; return true;
+    });
+    var credits = (state.credits || {})[pid] || {};
+    Object.keys(credits).forEach(function(date) {
+      if (date >= w.start && date <= w.end && date <= state.week.today && !covered[date]) rows.push({id:'credit_'+date,date:date,pid:pid,activity:'Workout credited',creditOnly:true});
+    });
+    return rows.sort(function(a,b) { return a.date.localeCompare(b.date) || String(a.ts||'').localeCompare(String(b.ts||'')); });
+  }
+  function profileWeekList(state, profile, pid, w) {
+    var full = profile && Array.isArray(profile.workouts);
+    var rows = profileWeekRows(state, profile, pid, w);
+    var h = '<div class="col" style="gap:8px"><span class="lab">Week ' + esc(w.week) + ' Workouts</span><section class="card profile-week-list col" style="gap:6px;padding:12px">';
+    if (rows.length) h += '<div class="week-workouts" aria-label="Workouts for the selected week"><div class="week-workout-head" style="padding-top:0"><span>DAY / WORKOUT</span><span>STRAIN</span></div>' + rows.map(function(it) {
+      var title = it.name || (it.prog && it.prog.name) || (it.detail && it.detail.title) || nice(it.activity || 'Workout');
+      if (!it.creditOnly && (it.tags || []).indexOf('peloton') !== -1 && !/peloton/i.test(title)) title = 'Peloton · ' + title;
+      var strain = it.strain != null && it.strain !== '' && isFinite(Number(it.strain)) ? Number(it.strain).toFixed(1) : '—';
+      var meta = it.pending ? ' · Saving' : it.creditOnly ? ' · Details unavailable' : it.ok === false ? ' · Not counted' : '';
+      return '<div class="week-workout-line"><span class="week-workout-date">' + esc(dayLabel(it.date)) + '</span><span class="week-workout-title">' + esc(title) + '<span class="sub">' + esc(meta) + '</span></span><b class="week-workout-strain">' + esc(strain) + '</b></div>';
+    }).join('') + '</div>';
+    else h += '<p class="sub" style="margin:0;font-size:13px">' + (full ? 'No workouts recorded for this week.' : 'No workouts in the available records.') + '</p>';
+    if (!full) h += '<span class="sub" style="font-size:11px">' + (profile ? 'Showing available posts; full workout history is unavailable.' : 'Loading full workout history…') + '</span>';
+    return h + '</section></div>';
+  }
   function profileSheet(pid) {
     var p = who(pid); if (!p) return sheetWrap('Profile', '<div class="empty">Not found.</div>', '');
     var st = (S.stats || {})[pid] || { total: 0, complete: 0, played: 0, streak: 0, longest: 0, fines: 0 };
@@ -2013,10 +2052,13 @@ h2.h{font-size:18px}
     h += '<div class="stats"><div class="stat"><span>Workouts</span><b>' + st.total + '</b></div><div class="stat"><span>Weeks made</span><b>' + st.complete + '/' + st.played + '</b></div><div class="stat"><span>Fines</span><b class="' + (st.fines ? 'neg' : '') + '">' + money(st.fines) + '</b></div>' +
       '<div class="stat"><span>Streak</span><b>' + st.streak + ' wk</b></div><div class="stat"><span>Best streak</span><b>' + st.longest + ' wk</b></div><div class="stat"><span>This week</span><b>' + weekCount(pid) + '/' + S.rules.minDays + '</b></div></div>';
 
+    var selected = top() && top().t === 'profile' && top().pid === pid ? top().profileWeek : null;
+    var activeWeek = S.matrix.filter(function(w) { return w.week === (selected || S.week.current); })[0] || S.matrix[S.matrix.length - 1];
     h += '<div class="col" style="gap:8px"><span class="lab">Season, week by week</span><div class="strip">' + S.matrix.map(function (w) {
       var c = cellOf(w, pid) || { status: '' };
-      return '<span class="sq ' + c.status + '" title="' + esc(w.label + ': ' + (ST_LABEL[c.status] || '')) + '">' + w.week + '</span>';
+      return '<button type="button" class="sq profile-week-btn ' + c.status + '" data-a="profileWeek" data-id="' + w.week + '" aria-pressed="' + (activeWeek && activeWeek.week === w.week ? 'true' : 'false') + '" aria-label="' + esc('Week ' + w.week + ': ' + (ST_LABEL[c.status] || '')) + '" title="' + esc(w.label + ': ' + (ST_LABEL[c.status] || '')) + '">' + w.week + '</button>';
     }).join('') + '</div></div>';
+    if (activeWeek) h += profileWeekList(S, ui.profiles[pid], pid, activeWeek);
 
     // challenges
     var ch = S.challenges, lines = [];
@@ -2428,6 +2470,12 @@ h2.h{font-size:18px}
       if (t && t.t === 'profile' && t.pid === pid) return;
       pushSheet({ t: 'profile', pid: pid });
       api('profile', { pid: pid }, true).then(function (j) { if (j && !typing()) renderSheet(); });
+    },
+    profileWeek: function (id) {
+      var t = top(), wk = parseInt(id, 10);
+      if (!t || t.t !== 'profile' || !S.matrix.some(function(w) { return w.week === wk; })) return;
+      t.profileWeek = wk;
+      renderSheet();
     },
     badge: function (id, el) { pushSheet({ t: 'badge', id: id, pid: el.getAttribute('data-pid') || '' }); },
     wallPost: function (pid) {

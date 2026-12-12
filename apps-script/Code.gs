@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.35';
+var V7_VERSION = '10.36';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -2430,7 +2430,7 @@ function whoopDetail_(w) {
 }
 
 // Builds feed items. onlyPid = one person's posts (for profiles); limit = how many to return.
-function feedItems_(me, ctx, onlyPid, limit, weekWorkouts) {
+function feedItems_(me, ctx, onlyPid, limit, weekWorkouts, profileWorkouts) {
   var showAll = isTrue_(ctx.settings.feed_show_all_whoop);
   var adminMe = isAdmin_(me, ctx.settings);
 
@@ -2564,7 +2564,8 @@ function feedItems_(me, ctx, onlyPid, limit, weekWorkouts) {
     if (src === 'strava' && echoInto[w.workout_id]) { var tw = echoInto[w.workout_id]; alias[w.workout_id] = mergedInto[tw.workout_id] ? mergedInto[tw.workout_id].workout_id : tw.workout_id; return; }   // a copy of a WHOOP workout
     if (src === 'strava' && stravaInto[w.workout_id]) { alias[w.workout_id] = stravaInto[w.workout_id].workout_id; return; }   // folded into the logged workout
     if (src === 'sms' && primary[key]) { alias[w.workout_id] = primary[key].workout_id; return; }
-    if (src === 'whoop' && !w._ok && !showAll) return;
+    var hideFromFeed = src === 'whoop' && !w._ok && !showAll;
+    if (hideFromFeed && !profileWorkouts) return;
     if (src === 'sms' && hasReal[key]) return;
     var mineThisWeek = w.participant_id === me.pid && weekOf_(w._date, ctx.startIso) === ctx.currentWeek;
     var ww = withWhoop[w.workout_id], sv = src === 'strava' ? w : withStrava[w.workout_id];
@@ -2599,6 +2600,15 @@ function feedItems_(me, ctx, onlyPid, limit, weekWorkouts) {
       canDelete: src === 'app' && (w.participant_id === me.pid || adminMe),
       canEdit: mineThisWeek || adminMe ? (src === 'whoop' || src === 'strava' ? 'note' : (src === 'app' || adminMe ? 'full' : '')) : ''
     });
+    // The profile audit includes every distinct recorded session, even below the weekly minimum.
+    // Respect the feed visibility setting for posts; the compact audit is independent of that feed.
+    if (profileWorkouts && w._date >= ctx.startIso && w._date <= ctx.today) {
+      var pi = items[items.length - 1];
+      profileWorkouts.push({id:pi.id,kind:'w',pid:pi.pid,date:pi.date,ts:pi.ts,activity:pi.activity,
+        name:pi.prog && pi.prog.name || pi.detail && pi.detail.title || '',tags:pi.tags, strain:pi.strain,
+        ok:!!(w._ok || (ww && ww._ok) || (sv && sv._ok) || (echo && echo._ok))});
+    }
+    if (hideFromFeed) { items.pop(); return; }
     // Capture qualifying merged sessions before truncating the global feed.
     if (currentWeek && w.participant_id === me.pid && w._date >= currentWeek.start && w._date <= currentWeek.end && w._date <= ctx.today &&
         (w._ok || (ww && ww._ok) || (sv && sv._ok) || (echo && echo._ok))) {
@@ -2683,7 +2693,9 @@ function buildProfileCore_(me, ctx, pid) {
     if (c.target_id === 'wall_' + pid) wall.push({ id: c.comment_id, pid: c.participant_id, text: c.text, ts: c.created_at, mine: c.participant_id === me.pid });
   });
   wall.sort(function(a, b) { return String(b.ts).localeCompare(String(a.ts)); });
-  return { pid: pid, items: feedItems_(me, ctx, pid, 200), wall: wall };
+  var workouts = [];
+  var items = feedItems_(me, ctx, pid, 200, null, workouts);
+  return { pid: pid, items: items, wall: wall, workouts: workouts };
 }
 
 // Posts "earned" / "lost" badge events by comparing today's holders with the last saved list.

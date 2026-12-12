@@ -1,0 +1,20 @@
+// node tests/profile-week-workouts.test.js
+const assert=require('assert'),fs=require('fs');
+const html=fs.readFileSync(__dirname+'/../index.html','utf8');
+const backend=fs.readFileSync(__dirname+'/../apps-script/Code.gs','utf8');
+const source=html.slice(html.indexOf('  function profileWeekRows('),html.indexOf('  function profileSheet('));
+const {profileWeekRows,profileWeekList}=new Function('esc','dayLabel','nice',source+';return {profileWeekRows,profileWeekList};')(x=>String(x).replace(/</g,'&lt;'),x=>x,x=>x);
+const w={week:11,start:'2026-12-07',end:'2026-12-13'}, prev={week:10,start:'2026-11-30',end:'2026-12-06'};
+const item=(id,date,pid='them',extra={})=>({id,date,pid,kind:'w',activity:'Strength',ok:true,...extra});
+const S={me:{pid:'me'},week:{today:'2026-12-12'},credits:{them:{'2026-12-10':['sms']}},feed:[item('unrelated','2026-12-08','me'),item('feedOnly','2026-12-08')]};
+const P={workouts:[item('one','2026-12-07','them',{strain:14.5,tags:['peloton'],activity:'Cycling'}),item('two','2026-12-07','them',{strain:0,name:'<lift>',ok:false}),item('one','2026-12-07'),item('prev','2026-12-06'),item('future','2026-12-13'),item('other','2026-12-07','me')]};
+assert.deepStrictEqual(profileWeekRows(S,P,'them',w).map(x=>x.id),['one','two','credit_2026-12-10']);
+assert.deepStrictEqual(profileWeekRows(S,P,'them',prev).map(x=>x.id),['prev']);
+const rendered=profileWeekList(S,P,'them',w);
+for(const v of ['Week 11 Workouts','Peloton','14.5','0.0','&lt;lift>','Not counted','Details unavailable'])assert(rendered.includes(v),v);
+assert(profileWeekList(S,{workouts:[]},'other',w).includes('No workouts recorded'));
+assert(profileWeekList(S,{items:[]},'them',w).includes('full workout history is unavailable'));
+assert(backend.indexOf('profileWorkouts.push(')<backend.indexOf('items = items.slice(0, limit)'));
+assert(backend.includes('feedItems_(me, ctx, pid, 200, null, workouts)'));
+assert(html.indexOf('h += profileWeekList(S, ui.profiles[pid]')<html.indexOf('    // challenges',html.indexOf('  function profileSheet(')));
+assert(html.includes('data-a="profileWeek"'));
