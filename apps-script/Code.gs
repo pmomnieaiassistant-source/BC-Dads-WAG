@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.37';
+var V7_VERSION = '10.38';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -902,9 +902,11 @@ function syncWhoop_(ctx, fullForAll) {
         addW.push(row); existing[id] = row; added++;
       } else if (old._row && str_(old.status).toLowerCase() !== 'deleted' &&
                  (str_(old.strain) !== strain || str_(old.duration_minutes) !== dur || isoOf_(old.workout_date, ctx.tz) !== date ||
-                  str_(old.avg_hr) !== row.avg_hr || str_(old.zones) !== row.zones || str_(old.kilojoules) !== row.kilojoules)) {
-        row.note = old.note || ''; row.edited_at = old.edited_at || ''; row.created_at = old.created_at || row.created_at;
-        row.merged_into = old.merged_into || ''; row.link_to = old.link_to || '';
+                  str_(old.avg_hr) !== row.avg_hr || str_(old.zones) !== row.zones || str_(old.kilojoules) !== row.kilojoules ||
+                  str_(old.activity) !== row.activity || str_(old.max_hr) !== row.max_hr || str_(old.distance_m) !== row.distance_m)) {
+        // Keep everything the app added to the row (note, links, merges, status...); only WHOOP's own fields change.
+        Object.keys(old).forEach(function(k) { if (k.charAt(0) !== '_' && !(k in row)) row[k] = old[k]; });
+        row.note = old.note || ''; row.created_at = old.created_at || row.created_at; row.status = old.status || row.status;
         updateRow_(TAB.WORKOUTS, old._row, row);
         changed++;
       }
