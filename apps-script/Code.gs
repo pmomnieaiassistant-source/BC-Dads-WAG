@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.38';
+var V7_VERSION = '10.39';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -828,6 +828,8 @@ function whoopCollection_(path, startIso, endIso, token) {
   return { ok: true, records: records, code: 200, body: '' };
 }
 
+var WHOOP_REMOVED_ = 'whoop-removed';   // entered_by on a row the sync removed because WHOOP no longer has it
+
 function syncWhoop_(ctx, fullForAll) {
   var summary = [];
   var existing = {};
@@ -868,10 +870,11 @@ function syncWhoop_(ctx, fullForAll) {
       return;
     }
 
-    var added = 0;
+    var added = 0, seenIds = {};
     res.records.forEach(function(w) {
       var id = String(w.id || w.v1_id || '');
       if (!id || !w.start) return;
+      seenIds[id] = true;
       var date = isoOf_(new Date(w.start), ctx.tz);
       if (!date || dayNum_(date) < dayNum_(ctx.startIso)) return;
       var dur = '';
@@ -898,7 +901,11 @@ function syncWhoop_(ctx, fullForAll) {
         distance_m: numStr(sc.distance_meter, 1), zones: zonesStr
       };
       var old = existing[id];
-      if (!old) {
+      if (old && old._row && str_(old.status).toLowerCase() === 'deleted' && str_(old.entered_by) === WHOOP_REMOVED_) {
+        Object.keys(old).forEach(function(k) { if (k.charAt(0) !== '_' && !(k in row)) row[k] = old[k]; });
+        row.note = old.note || ''; row.created_at = old.created_at || row.created_at; row.entered_by = '';
+        updateRow_(TAB.WORKOUTS, old._row, row); old.status = 'active'; old.entered_by = ''; changed++;
+      } else if (!old) {
         addW.push(row); existing[id] = row; added++;
       } else if (old._row && str_(old.status).toLowerCase() !== 'deleted' &&
                  (str_(old.strain) !== strain || str_(old.duration_minutes) !== dur || isoOf_(old.workout_date, ctx.tz) !== date ||
@@ -911,6 +918,31 @@ function syncWhoop_(ctx, fullForAll) {
         changed++;
       }
     });
+
+    // Workouts WHOOP no longer has (deleted there, or re-entered under a new id, e.g. after changing the activity) are
+    // removed here too. Only rows that started inside the window just fetched, and never most of someone's rows at once.
+    if (res.records.length < 900) {
+      var winFrom = new Date(fromIso + 'T00:00:00Z').getTime(), gone = [], inWin = 0;
+      Object.keys(existing).forEach(function(k) {
+        var o = existing[k];
+        if (!o._row || o.participant_id !== p.pid || str_(o.source).toLowerCase() !== 'whoop' || str_(o.status).toLowerCase() === 'deleted') return;
+        var st = Date.parse(str_(o.workout_start));
+        if (isNaN(st) || st < winFrom) return;
+        inWin++;
+        if (!seenIds[k]) gone.push(o);
+      });
+      if (gone.length && (gone.length <= 2 || gone.length * 2 <= inWin)) {
+        gone.forEach(function(o) {
+          var upd = {};
+          Object.keys(o).forEach(function(k) { if (k.charAt(0) !== '_') upd[k] = o[k]; });
+          upd.status = 'deleted'; upd.entered_by = WHOOP_REMOVED_;
+          updateRow_(TAB.WORKOUTS, o._row, upd); o.status = 'deleted'; o.entered_by = WHOOP_REMOVED_; changed++;
+        });
+        summary.push(p.name + ': removed ' + gone.length + ' gone from WHOOP (' + gone.map(function(o) { return o.workout_id; }).join(',') + ')');
+      } else if (gone.length) {
+        summary.push(p.name + ': ' + gone.length + ' of ' + inWin + ' missing from WHOOP, left alone');
+      }
+    }
 
     // Day strain (for the weekly Strain leaderboard). Never allowed to break the workout sync.
     try {
