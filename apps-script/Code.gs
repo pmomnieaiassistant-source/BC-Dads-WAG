@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.39';
+var V7_VERSION = '10.40';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -1268,6 +1268,7 @@ function handleApi_(req) {
     betPropose: apiBetPropose_, betPlace: apiBetPlace_, betResolve: apiBetResolve_, paymentDecide: apiPaymentDecide_, potCreate: apiPotCreate_, potJoin: apiPotJoin_, potLeave: apiPotLeave_, potSettle: apiPotSettle_, potCancel: apiPotCancel_, chalCreate: apiChalCreate_, chalJoin: apiChalJoin_, chalLeave: apiChalLeave_, chalAnswer: apiChalAnswer_, chalCancel: apiChalCancel_, scrubUndo: apiScrubUndo_, adminDelete: apiAdminDelete_, photoAdd: apiPhotoAdd_, photoDelete: apiPhotoDelete_, post: apiPost_, deletePost: apiDeletePost_
   };
   if (action === 'syncNow') return apiSyncNow_(me, profilePid);
+  if (action === 'whoopAudit') return { ok: true, audit: apiWhoopAudit_(me, req) };
   if (!handlers[action]) return { ok: false, error: 'Unknown action: ' + action };
   var BADGE_ACTIONS = { paymentDecide: 1, adminDelete: 1, logWorkout: 1, editWorkout: 1, deleteWorkout: 1, settle: 1, payment: 1, weight: 1, betResolve: 1 };
 
@@ -1304,6 +1305,40 @@ function handleApi_(req) {
 
 // The in-app Sync button. Same work as the hourly sync, but at most once every
 // APP_SYNC_COOLDOWN_MIN minutes for the whole group, so a dozen thumbs cannot hammer WHOOP.
+// Admin only, read only: compares one person's WHOOP workouts in the sheet with what WHOOP has now, for the whole season.
+function apiWhoopAudit_(me, req) {
+  var ctx = loadCtx_();
+  if (!isAdmin_(me, ctx.settings)) throw new Error('Admin only.');
+  var pid = str_(req.pid);
+  if (!ctx.byPid[pid]) throw new Error('Unknown person.');
+  var token = getAccessToken_(pid, false);
+  if (!token) throw new Error('No WHOOP connection.');
+  var res = whoopCollection_('/v2/activity/workout', addDays_(ctx.startIso, -1), addDays_(ctx.today, 1), token);
+  if (!res.ok) throw new Error('WHOOP said ' + res.code);
+  var api = {};
+  res.records.forEach(function(w) { if (w.id && w.start) api[String(w.id)] = w; });
+  var out = { whoop: res.records.length, sheet: 0, goneFromWhoop: [], notInSheet: [], changed: [] };
+  var seen = {};
+  readTable_(TAB.WORKOUTS).forEach(function(o) {
+    if (o.participant_id !== pid || str_(o.source).toLowerCase() !== 'whoop') return;
+    var st = str_(o.status).toLowerCase(), w = api[o.workout_id];
+    out.sheet++; seen[o.workout_id] = true;
+    var info = { row: o._row, id: o.workout_id, date: isoOf_(o.workout_date, ctx.tz), start: str_(o.workout_start), activity: str_(o.activity), strain: str_(o.strain), minutes: str_(o.duration_minutes), status: st };
+    if (!w) { if (st !== 'deleted') out.goneFromWhoop.push(info); return; }
+    var sc = (w.score_state === 'SCORED' && w.score) ? w.score : {};
+    var strain = sc.strain === undefined || sc.strain === null ? '' : String(Math.round(sc.strain * 100) / 100);
+    if (str_(w.sport_name) !== info.activity || strain !== info.strain) {
+      info.whoopActivity = str_(w.sport_name); info.whoopStrain = strain; out.changed.push(info);
+    }
+  });
+  Object.keys(api).forEach(function(id) {
+    if (seen[id]) return;
+    var w = api[id], sc = w.score || {};
+    out.notInSheet.push({ id: id, start: w.start, activity: str_(w.sport_name), strain: sc.strain === undefined ? '' : String(Math.round(sc.strain * 100) / 100) });
+  });
+  return out;
+}
+
 function apiSyncNow_(me, profilePid) {
   var last = Date.parse(str_(PropertiesService.getScriptProperties().getProperty('LAST_SYNC_AT'))) || 0;
   var mins = Math.floor((Date.now() - last) / 60000);
