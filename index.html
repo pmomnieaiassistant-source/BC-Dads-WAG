@@ -1141,7 +1141,7 @@ h2.h{font-size:18px}
       if (it.pending) meta += ' · Saving';
       if (it.creditOnly) meta += ' · Details unavailable';
       return '<div class="week-workout-line"><span class="week-workout-date">' + esc(dayLabel(it.date)) + '</span><span class="week-workout-title">' + esc(title) + '<span class="sub">' + esc(meta) + '</span></span><b class="week-workout-strain">' + esc(strain) + '</b></div>';
-    }).join('') + '</div><span class="sub" style="font-size:11px">Multiple workouts on one day count as one workout day. — = no strain data.</span>';
+    }).join('') + '</div>';
   }
   function myWeekCard() {
     var w = S.matrix[S.week.current - 1]; if (!w) return '';
