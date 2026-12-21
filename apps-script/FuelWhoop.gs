@@ -59,7 +59,7 @@ function fuelScopes_(tokens) {
 function fuelWhoopState_(me) {
   var meta = fuelWhoopMeta_(me), tokens = getTokens_(me.pid);
   return { connected: !!(tokens && !tokens.dead), enabled: !!(tokens && meta.userId && !tokens.dead && fuelScopes_(tokens)),
-    synced: meta.synced || '', weight: meta.weight, backfilling: !!meta.before };
+    synced: meta.synced || '', weight: meta.weight, height_in: meta.height_in, backfilling: !!meta.before };
 }
 
 function fuelHealthRows_(me) {
@@ -158,8 +158,10 @@ function fuelSyncHealth_(me, tz, hourly) {
   var profile = whoopGet_(WHOOP_API_BASE + '/v2/user/profile/basic', token);
   if (str_(fuelJson_(profile.body, {}).user_id) !== meta.userId) throw new Error('Reconnect your linked WHOOP account.');
   var body = whoopGet_(WHOOP_API_BASE + '/v2/user/measurement/body', token);
-  var kg = fuelJson_(body.body, {}).weight_kilogram;
+  var measured = fuelJson_(body.body, {}), kg = measured.weight_kilogram;
   if (kg > 0) meta.weight = Math.round(kg * 22.046226) / 10;
+  // Height does not change: keep the first reading.
+  if (!meta.height_in && measured.height_meter > 0) meta.height_in = Math.round(measured.height_meter * 393.7008) / 10;
   // Refresh recent scores, then advance by one historical window per hourly run.
   var first = !meta.synced;
   var from = addDays_(today, first ? -59 : -5);

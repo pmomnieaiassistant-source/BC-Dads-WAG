@@ -29,6 +29,7 @@ var FUEL_SYSTEM = [
   'How to estimate:',
   '- Read nutrition labels exactly, and scale by what the person says they had ("3 scoops" of a label that lists 1 scoop).',
   '- Saved foods are things this person has logged before, with details and confidence sources. When the photo or note matches one (the same coffee, the same meal, the same beer), reuse its numbers and details and set "matched". Their own past answers beat generic estimates.',
+  '- A generic name such as "bowl of cereal", "my coffee" or "a burrito" means this person\'s own usual version when a Saved food fits (their cereal, milk and portion). Reuse it and set "matched". If they say they switched brands or recipes, log the new version; it becomes the new usual.',
   '- "Another one of those" or "same again" means the most recent matching entry; log ONE additional portion (one beer after five, for example) unless they say to repeat the whole entry.',
   '- consumed: local calendar date and 24-hour time YYYY-MM-DDTHH:mm ONLY when the user mentions a past date or time. Resolve relative phrases against Capture time. Infer reasonable local meal times for phrases like "last night". Otherwise return an empty string. Never apply a day cutoff yourself.',
   '- servings counts individual drinks or portions actually consumed, independent of unit. One 12 oz coffee has servings=1. Five beers have servings=5. Record extras as calories INCLUDED in that item from coffee milk, sugar, condiments or dressings. Record 0 if none.',

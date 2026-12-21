@@ -17,16 +17,17 @@ function render() {
   if (!fuel) return;
   keepFocus(() => {
     const date = today();
-    const header = '<header>' + brand() + '<div class="row">' +
-      btn('pickDay', icon('calendar', 16) + fullDate(date), 'today-link') +
+    const header = '<header>' + btn('profile', '<img src="icon-180.png" alt="">Fuel Log', 'brand', '', 'aria-label="Your targets"') +
+      '<div class="row">' + btn('pickDay', icon('calendar', 16) + fullDate(date), 'today-link') +
       tool('settings', 'settings', 'Settings') + '</div></header>';
-    app.innerHTML = header + (view === 'capture' ? captureScreen(date) : view === 'history' ? historyScreen() : insightsScreen());
+    const screens = { capture: captureScreen, history: historyScreen, insights: insightsScreen, log: logScreen, plan: planScreen };
+    app.innerHTML = header + (screens[view] || captureScreen)(date);
     tabs.hidden = false;
-    tabs.innerHTML = ['history', 'capture', 'insights'].map(name => {
-      const title = name[0].toUpperCase() + name.slice(1);
-      return btn('tab', '<span>' + icon(name === 'capture' ? 'camera' : name, 24) + '</span>' + title,
-        'tab ' + name, name, name === view ? 'aria-current="page"' : '');
-    }).join('');
+    const current = ['history', 'insights'].includes(view) ? 'log' : view;
+    const names = { log: 'Log', capture: 'Capture', plan: 'Plan' }, glyphs = { log: 'book', capture: 'camera', plan: 'target' };
+    tabs.innerHTML = ['log', 'capture', 'plan'].map(name =>
+      btn('tab', '<span>' + icon(glyphs[name], 24) + '</span>' + names[name],
+        'tab ' + name, name, name === current ? 'aria-current="page"' : '')).join('');
     watchPhotos();
   });
 }
@@ -47,9 +48,12 @@ function macro(name, value, cls) {
   return '<span class="macro ' + cls + '">' + name + ' <strong>' + format(value || 0, 0) + 'g</strong></span>';
 }
 function dayCard(d, label) {
+  const left = fuel.left;
   return '<div class="daily"><div class="daily-top"><div class="eyebrow">' + label + '</div>' +
-    '<div class="calories">' + format(d.cal || 0) + '<small> kcal</small></div></div>' +
-    '<div class="macros">' + macro('Protein', d.protein, 'ruby') + macro('Carbs', d.carbs, 'gold') + macro('Fat', d.fat, 'mint') + '</div></div>';
+    '<div class="calories">' + format(d.cal || 0) + '<small> kcal' + (fuel.targets?.calories ? ' of ' + format(fuel.targets.calories) : '') + '</small></div></div>' +
+    '<div class="macros">' + macro('Protein', d.protein, 'ruby') + macro('Carbs', d.carbs, 'gold') + macro('Fat', d.fat, 'mint') + '</div>' +
+    (left ? btn('tab', (left.calories >= 0 ? format(left.calories) + ' kcal left' : format(-left.calories) + ' kcal over') +
+      ' · ' + format(Math.max(0, left.protein)) + 'g protein to go ' + icon('right', 15), 'link', 'plan') : '') + '</div>';
 }
 function entryCard(e) {
   return '<div class="entry">' + btn('entry', foodThumb(e) +
@@ -140,7 +144,7 @@ let showMonth = false;
 function historyScreen() {
   selected ||= today();
   calendarMonth ||= selected.slice(0, 7) + '-01';
-  return '<div class="page-title"><h1>History</h1>' +
+  return btn('tab', icon('left', 16) + 'Log', 'link back', 'log') + '<div class="page-title"><h1>History</h1>' +
     btn('toggleMonth', icon(showMonth ? 'list' : 'calendar', 18) + (showMonth ? 'List' : 'Calendar'), 'pill') + '</div>' +
     '<div class="search">' + icon('search') + '<input id="query" type="search" aria-label="Search meals" placeholder="Search meals, notes or ingredients" value="' + esc(search) + '"></div>' +
     (search ? '<div id="results">' + searchResults() + '</div>' :

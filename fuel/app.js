@@ -320,7 +320,7 @@ async function onPhoto(event) {
 }
 function speak(target) {
   if (recorder) return recorder.stop();
-  const input = $(target === 'reply' ? '#replyText' : '#note');
+  const input = $(target === 'reply' ? '#replyText' : target === 'plan' ? '#planText' : '#note');
   const speech = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!speech) {
     input.focus();
@@ -346,6 +346,7 @@ Object.assign(actions, {
   pause: pausePhoto,
   settings() {
     openSheet('settings', 'Fuel Log', '<p>Signed in as <b>' + esc(fuel.name) + '</b></p>' +
+      btn('profile', icon('target') + 'Targets & goals', 'secondary wide') +
       '<p class="sub">Days run from 4 am to 4 am in ' + esc(zone()) + '. Fuel records are stored in the WAG spreadsheet and visible to its editors.</p>' +
       btn('whoop', icon('heart') + 'WHOOP connection', 'secondary wide') +
       btn('signOut', 'Sign out on this device', 'secondary wide'));

@@ -17,7 +17,7 @@ const context = vm.createContext({
     getUuid: require('node:crypto').randomUUID
   }
 });
-for (const name of ['Code', 'Program', 'Fuel', 'FuelAI', 'FuelWhoop', 'FuelInsights']) {
+for (const name of ['Code', 'Program', 'Fuel', 'FuelAI', 'FuelWhoop', 'FuelInsights', 'FuelPlan']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/' + name + '.gs'), 'utf8'), context);
 }
 
@@ -39,7 +39,8 @@ Object.assign(context, {
   readTable_: name => db[name] || [],
   readPeople_: () => [{ ...me, key: 'key', active: true }, { pid: 'b', key: 'other', active: true }],
   readSettings_: () => ({ fuel_who: 'a', timezone: zone }),
-  fuelWhoopState_: () => ({ connected: false, enabled: false })
+  fuelWhoopState_: () => ({ connected: false, enabled: false }),
+  fuelWhoopMeta_: () => ({ weight: 200, height_in: 70 })
 });
 
 const api = (action, fields) => context.handleApi_({ k: 'key', action, ...fields });
@@ -110,5 +111,36 @@ assert.equal(health['2026-01-02'].sleepScore, undefined);
 const report = context.fuelWeekly_({ '2026-01-01': { cal: 600, complete: true }, '2026-01-02': { cal: 200 } }, '2026-01-04');
 assert.equal(report.average, 600);
 assert.equal(report.calories, 800);
+
+
+// Targets: formula fallback until WHOOP has three recent days, then WHOOP burn.
+let fuelNow = api('fuelState').fuel;
+assert.equal(fuelNow.targets.missing.join(), 'sex,birthday');
+assert.equal(fuelNow.profile.deficit, 0);
+assert.equal(api('fuelChange', { kind: 'profile', value: { deficit: 900 } }).ok, false);
+assert.equal(api('fuelChange', { kind: 'profile', value: { protein_pct: 40 } }).ok, false);
+fuelNow = api('fuelChange', { kind: 'profile', value: { sex: 'male', birth: '1987-07-22', goal_lb: 190 } }).fuel;
+const t = fuelNow.targets;
+assert.equal(t.source, 'formula');
+assert.equal(t.weight.lb, 182.5); // latest weigh-in beats the WHOOP profile weight
+assert.equal(t.calories, t.maintenance);
+assert.equal(t.protein, Math.round(t.calories * 0.32 / 4));
+const targets = context.fuelTargets_({ ...context.FUEL_PROFILE_DEFAULTS, sex: 'male', birth: '1987-07-22', deficit: 400, goal_lb: 190 },
+  {}, { '2026-12-14': 2700, '2026-12-15': 2800, '2026-12-16': 2900 }, {}, { weight: 200, height_in: 70 }, '2026-12-17');
+assert.equal(targets.source, 'whoop');
+assert.equal(targets.maintenance, 2800);
+assert.equal(targets.calories, 2400);
+assert.equal(targets.age, 39);
+assert.equal(targets.weeks, 13);
+assert.equal(context.fuelTally_({ calories: 500, protein: 40, carbs: -10, fat: 0 }), 'Left today: 500 cal · 40g protein · 10g carbs over · 0g fat.');
+// Check-in: flat weight against a predicted loss suggests a lower maintenance.
+const days = {}, burns = {}, weights = {};
+for (let i = 1; i <= 21; i++) {
+  const d = context.addDays_('2026-12-22', -i);
+  days[d] = { cal: 2300, complete: true }; burns[d] = 2800; weights[d] = 200;
+}
+const checkin = context.fuelCheckin_(days, burns, weights, '2026-12-22', 0);
+assert.equal(checkin.expected, -2);
+assert.equal(checkin.suggest, -300);
 
 console.log('Fuel journal regression checks passed.');

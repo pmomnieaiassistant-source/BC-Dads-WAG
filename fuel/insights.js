@@ -175,7 +175,7 @@ function whoopCard(days) {
 function insightsScreen() {
   const data = series(), logged = data.filter(d => d.cal != null), complete = logged.filter(d => d.complete);
   const report = insights?.reports?.[0] || insights?.current;
-  const html = '<div class="page-title"><h1>Insights</h1>' +
+  const html = btn('tab', icon('left', 16) + 'Log', 'link back', 'log') + '<div class="page-title"><h1>Insights</h1>' +
     btn('ask', icon('sparkle', 18) + 'Ask Fuel', 'pill highlight') + '</div>' +
     (insightsError ? '<div class="card pad warning">' + esc(insightsError) + btn('reloadInsights', 'Retry', 'link') + '</div>' : '') +
     '<div class="switch period">' + [7, 30, 90, 0].map(p => btn('period', p ? p + ' days' : 'All time', p === period ? 'on' : '', p)).join('') + '</div>';
