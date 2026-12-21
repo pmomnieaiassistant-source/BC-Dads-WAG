@@ -151,6 +151,7 @@ function navigate(name) {
   view = name;
   render();
   window.scrollTo(0, 0);
+  app.scrollTop = 0;
   if (name === 'insights') loadInsights();
 }
 async function change(fields, reopen = '', action = 'fuelChange') {

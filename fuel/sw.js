@@ -1,5 +1,5 @@
 // Fuel service worker: its own cache and scope (fuel/ only). Opens instantly from the phone's copy, updates on the next open.
-const FUEL_VERSION = '2.0';
+const FUEL_VERSION = '2.1';
 const VERSION = 'fuel-v' + FUEL_VERSION;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png',
   'fuel.css', 'shared.js', 'journal.js', 'insights.js', 'app.js', 'coast.webp', 'evening.webp', 'foods.webp'];
