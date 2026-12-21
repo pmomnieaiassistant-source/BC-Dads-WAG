@@ -301,3 +301,31 @@ dialog::backdrop { background: #01090ab8; backdrop-filter: blur(4px) }
   * { transition: none !important }
   .spinner { animation-duration: 3s }
 }
+
+/* Targets: rings, day switcher, plan and profile */
+header .brand { padding: 0; background: none; border: 0; color: inherit; min-height: 0 }
+.back { margin: -4px 0 4px -4px }
+.day-switch { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px }
+.day-switch strong { font-size: 17px }
+.rings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 16px 10px 14px; touch-action: pan-y }
+.ring { position: relative; display: grid; justify-items: center; gap: 6px; font-size: 13px; color: var(--sub) }
+.ring svg { width: 100%; max-width: 86px; transform: rotate(-90deg) }
+.ring circle { fill: none; stroke-width: 7; stroke-linecap: round }
+.ring .track { stroke: #213839; }
+.ring .fill { transition: stroke-dasharray .4s ease }
+.ring-copy { position: absolute; top: 0; width: 100%; max-width: 86px; aspect-ratio: 1; display: grid; place-content: center; text-align: center; line-height: 1.1 }
+.ring-copy b { color: var(--white); font-size: clamp(14px, 4vw, 17px) }
+.ring-copy small { font-size: 11px }
+.plan-left .calories { margin-bottom: 8px }
+.left-line { display: flex; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line) }
+.checkin, .plan-left + .card { margin-top: 16px }
+.checkin p { margin: 8px 0 }
+.idea { padding: 13px 0; border-top: 1px solid var(--line) }
+.idea p { margin: 3px 0 6px }
+.idea .macros { gap: 12px; font-size: 13px }
+#planForm { margin-top: 16px; padding: 12px }
+#planForm textarea { width: 100% }
+.opening.small { min-height: 120px }
+.split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
+.split span { display: grid; gap: 4px }
+input[type=range] { width: 100%; accent-color: var(--gold) }

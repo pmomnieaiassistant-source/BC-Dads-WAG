@@ -74,7 +74,8 @@ const iconPaths = {
   list: 'M8 6h13M8 12h13M8 18h13M3 6h.4M3 12h.4M3 18h.4',
   book: 'M12 6Q8 3 3 5v14q5-2 9 1 4-3 9-1V5q-5-2-9 1v14',
   edit: 'M17 3l4 4L8 20l-5 1 1-5ZM14 6l4 4',
-  stop: 'M6 6h12v12H6Z'
+  stop: 'M6 6h12v12H6Z',
+  target: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M17 12a5 5 0 1 1-10 0 5 5 0 0 1 10 0M13 12a1 1 0 1 1-2 0 1 1 0 0 1 2 0'
 };
 function icon(name, size = 21) {
   return '<svg width="' + size + '" height="' + size + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="' + iconPaths[name] + '"/></svg>';
