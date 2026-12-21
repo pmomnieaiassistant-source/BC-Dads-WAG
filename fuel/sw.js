@@ -1,5 +1,5 @@
 // Fuel service worker: its own cache and scope (fuel/ only). Opens instantly from the phone's copy, updates on the next open.
-const FUEL_VERSION = '1.0';
+const FUEL_VERSION = '1.1';
 const VERSION = 'fuel-v' + FUEL_VERSION;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
