@@ -177,14 +177,6 @@ label { display: block; margin: 20px 0 8px; color: var(--sub); font-size: 14px; 
 .tab[aria-current] { color: var(--gold) }
 .tab[aria-current] span { background: #ff9a511b }
 .tab.capture[aria-current] span { background: var(--gold); color: #302115 }
-/* Installed iPhone apps can offset fixed controls by the status bar height.
-   Give navigation its own row and scroll only the journal. */
-@media (display-mode: standalone) and (max-width: 829px) {
-  html, body { overflow: hidden }
-  body { display: grid; height: 100vh; height: 100lvh; grid-template-rows: minmax(0, 1fr) auto }
-  main { width: 100%; margin-block: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: 28px }
-  #tabs { position: relative; background: #0c1e1f; padding-block: 6px max(6px, var(--safe)) }
-}
 #toast {
   color: var(--white); position: fixed; bottom: calc(91px + var(--safe)); left: 50%; z-index: 10;
   transform: translateX(-50%); width: max-content; max-width: 90%; border-radius: 15px;

@@ -1,5 +1,5 @@
 // Fuel service worker: its own cache and scope (fuel/ only). Opens instantly from the phone's copy, updates on the next open.
-const FUEL_VERSION = '2.1';
+const FUEL_VERSION = '2.2';
 const VERSION = 'fuel-v' + FUEL_VERSION;
 const SHELL = ['./', 'index.html', 'manifest.webmanifest', 'icon-180.png', 'icon-512.png',
   'fuel.css', 'shared.js', 'journal.js', 'insights.js', 'app.js', 'coast.webp', 'evening.webp', 'foods.webp'];
@@ -14,7 +14,7 @@ self.addEventListener('fetch', e => {
     const hit = await c.match(key, { ignoreSearch: true });
     const fresh = fetch(e.request, { cache: 'no-cache' }).then(r => { if (r.ok) c.put(key, r.clone()); return r; });
     if (!hit) return fresh;
-    if (page) {
+    if (page || /\.(css|js)$/.test(u.pathname)) {
       const slow = new Promise(res => setTimeout(() => res(null), 2500));
       try { const r = await Promise.race([fresh, slow]); if (r && r.ok) return r; } catch (err) {}
     }

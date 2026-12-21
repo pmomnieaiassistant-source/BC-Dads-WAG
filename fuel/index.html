@@ -13,6 +13,17 @@
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
 <link rel="stylesheet" href="fuel.css">
+<!-- Keep the shell geometry with the page even when an older worker serves cached CSS. -->
+<style>
+@media (max-width: 829px) {
+  html, body { overflow: hidden; overscroll-behavior: none }
+  body { display: grid; height: 100vh; height: 100dvh; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) }
+  #app { width: 100%; min-height: 0; margin-block: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: 28px }
+  #tabs { position: relative; background: #0c1e1f; padding-block: 6px max(6px, var(--safe)) }
+  #tabs .tab { min-width: 0; height: 54px }
+  #tabs .tab.capture:not([aria-current]) span { background: transparent; color: inherit; width: 56px; height: 32px }
+}
+</style>
 <script defer src="shared.js"></script>
 <script defer src="journal.js"></script>
 <script defer src="insights.js"></script>
