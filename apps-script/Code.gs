@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.40';
+var V7_VERSION = '10.41';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -59,6 +59,7 @@ var HEAD = {
   Challenge_Checkins: ['checkin_id', 'chal_id', 'participant_id', 'week', 'answer', 'created_at'],
   Scrub_Log: ['log_id', 'created_at', 'participant_id', 'status', 'primary_id', 'duplicate_ids', 'confidence', 'reason', 'fingerprint'],
   Program: ['owner', 'tbl', 'id', 'data', 'updated'],
+  Fuel_Log: ['entry_id', 'participant_id', 'created_at', 'local_date', 'local_time', 'text', 'thumb', 'items', 'calories', 'summary', 'question', 'answer', 'status', 'model', 'in_tokens', 'out_tokens', 'updated_at'],
   Photos: ['photo_id', 'target_id', 'participant_id', 'file_id', 'created_at'],
   Bet_Pots: ['week', 'end_amount', 'members', 'settled_by', 'settled_at'],
   Bank_Log: ['entry_id', 'created_at', 'type', 'participant_id', 'week', 'amount', 'note', 'status', 'confirmed_by', 'confirmed_at'],
@@ -1210,6 +1211,10 @@ function handleApi_(req) {
   if (key) readPeople_().forEach(function(p) { if (p.key && p.key === key && p.active) me = p; });
   if (!me) return { ok: false, error: 'bad_key' };
   if (str_(req.action) === 'usageTrack') return usageTrack_(me, req);
+  // Fuel (Fuel.gs, its own page): handled before anything WAG records, so using it never shows up in WAG.
+  if (/^fuel(State|Log|Delete)$/.test(str_(req.action))) {
+    try { return fuelApi_(me, str_(req.action), req); } catch (fe) { return { ok: false, error: fe.message }; }
+  }
   seenMark_(me);
   launchModeMark_(me, req.homeScreen);
 

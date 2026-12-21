@@ -22,6 +22,7 @@ const isPage = (req, u) => req.mode === 'navigate' || u.pathname.endsWith('/') |
 self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;   // the Apps Script tracker is never touched
+  if (u.pathname.indexOf('/fuel/') !== -1) return;   // Fuel is a separate app with its own service worker
   if (isPage(e.request, u)) {
     e.respondWith(caches.open(VERSION).then(async c => {
       const hit = (await c.match('./')) || (await c.match('index.html'));
