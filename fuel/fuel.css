@@ -329,3 +329,6 @@ header .brand { padding: 0; background: none; border: 0; color: inherit; min-hei
 .split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
 .split span { display: grid; gap: 4px }
 input[type=range] { width: 100%; accent-color: var(--gold) }
+.tab { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none }
+.tab.capture span { transition: transform .15s ease }
+.tab.capture.armed span { transform: scale(1.18); background: var(--gold); color: #302115 }

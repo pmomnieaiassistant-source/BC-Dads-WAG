@@ -437,3 +437,43 @@ document.addEventListener('visibilitychange', () => {
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
 start();
+
+// Long-press the Capture tab to open the camera. iOS only lets a file input
+// open from a touch handler, so the press arms on a timer and the camera opens
+// on release.
+let longPress = null;
+function clearPress() {
+  if (!longPress) return;
+  clearTimeout(longPress.timer);
+  longPress.button.classList.remove('armed');
+  longPress = null;
+}
+tabs.addEventListener('touchstart', event => {
+  const button = event.target.closest('.tab.capture');
+  clearPress();
+  if (!button || event.touches.length > 1) return;
+  const touch = event.touches[0];
+  longPress = { button, x: touch.clientX, y: touch.clientY, armed: false };
+  longPress.timer = setTimeout(() => {
+    if (!longPress) return;
+    longPress.armed = true;
+    button.classList.add('armed');
+    navigator.vibrate?.(15);
+  }, 450);
+}, { passive: true });
+tabs.addEventListener('touchmove', event => {
+  const touch = event.touches[0];
+  if (longPress && Math.hypot(touch.clientX - longPress.x, touch.clientY - longPress.y) > 12) clearPress();
+}, { passive: true });
+tabs.addEventListener('touchcancel', clearPress);
+tabs.addEventListener('touchend', event => {
+  if (!longPress) return;
+  const armed = longPress.armed;
+  clearPress();
+  if (!armed) return;
+  event.preventDefault(); // no click, so the tab doesn't also re-render
+  photoTarget = '';
+  $('#camera').click();
+  if (view !== 'capture') navigate('capture');
+});
+tabs.addEventListener('contextmenu', event => { if (event.target.closest('.tab.capture')) event.preventDefault(); });
