@@ -14,7 +14,7 @@ if (self.FIREBASE_CONFIG && self.FIREBASE_CONFIG.apiKey) {
 // skipWaiting + clients.claim: the new version takes over at once instead of waiting for every copy of the app to be closed.
 self.addEventListener('install', e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL.map(u => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting())); });
 // Old versions' saved copies are deleted, so nothing stale is left to load.
-self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
+self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k.startsWith('bcd-v') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim())); });
 
 // The app page itself: try the network first (fresh from GitHub, not the browser cache) so updates show on the next open.
 // If the network is slow (over 2.5 s) or offline, the saved copy opens instead and the fresh one is saved for next time.

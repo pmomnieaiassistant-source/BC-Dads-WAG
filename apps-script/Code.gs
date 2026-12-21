@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.41';
+var V7_VERSION = '10.42';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -59,7 +59,10 @@ var HEAD = {
   Challenge_Checkins: ['checkin_id', 'chal_id', 'participant_id', 'week', 'answer', 'created_at'],
   Scrub_Log: ['log_id', 'created_at', 'participant_id', 'status', 'primary_id', 'duplicate_ids', 'confidence', 'reason', 'fingerprint'],
   Program: ['owner', 'tbl', 'id', 'data', 'updated'],
-  Fuel_Log: ['entry_id', 'participant_id', 'created_at', 'local_date', 'local_time', 'text', 'thumb', 'items', 'calories', 'summary', 'question', 'answer', 'status', 'model', 'in_tokens', 'out_tokens', 'updated_at'],
+  Fuel_Log: ['entry_id', 'participant_id', 'created_at', 'local_date', 'local_time', 'text', 'thumb', 'items', 'calories', 'summary', 'question', 'answer', 'status', 'model', 'in_tokens', 'out_tokens', 'updated_at', 'meta', 'photo2'],
+  Fuel_Journal: ['participant_id', 'kind', 'id', 'data', 'updated_at'],
+  Fuel_Whoop: ['participant_id', 'month', 'data', 'updated_at'],
+  Fuel_Photos: ['participant_id', 'entry_id', 'photo_id', 'thumb'],
   Photos: ['photo_id', 'target_id', 'participant_id', 'file_id', 'created_at'],
   Bet_Pots: ['week', 'end_amount', 'members', 'settled_by', 'settled_at'],
   Bank_Log: ['entry_id', 'created_at', 'type', 'participant_id', 'week', 'amount', 'note', 'status', 'confirmed_by', 'confirmed_at'],
@@ -783,6 +786,7 @@ function getAccessToken_(pid, forceRefresh) {
     try { fresh2 = JSON.parse(r.body); } catch (e) { fresh2 = null; }
     if (fresh2 && fresh2.access_token) {
       if (!fresh2.refresh_token) fresh2.refresh_token = t.refresh_token;
+      if (!fresh2.scope || fresh2.scope === 'offline') fresh2.scope = t.scope;
       saveTokens_(pid, fresh2, t.needs_backfill ? { needs_backfill: true } : null);
       return fresh2.access_token;
     }
@@ -1087,10 +1091,13 @@ function runSync_(mode, fullWhoop) {
 }
 
 // Runs on the hourly trigger.
-function hourlySync() { runSync_('sync', false); }
+function hourlySync() {
+  runSync_('sync', false);
+  fuelHourly_();
+}
 
 // Old trigger name from v6. Kept so a leftover trigger cannot throw errors.
-function runWhoopAuto() { runSync_('sync', false); }
+function runWhoopAuto() { hourlySync(); }
 
 
 // ----------------------------------------------------------------
@@ -1114,6 +1121,7 @@ function doGet(e) {
   var params = (e && e.parameter) || {};
   try {
     if (str_(params.state).indexOf('strava_') === 0) return handleStravaCallback_(params);
+    if (str_(params.state).indexOf('fuel_') === 0) return fuelWhoopCallback_(params);
     if (str_(params.connect) && str_(params.svc) === 'strava') {
       var sw = null;
       readPeople_().forEach(function(p) { if (p.key && p.key === str_(params.connect)) sw = p; });
@@ -1212,7 +1220,7 @@ function handleApi_(req) {
   if (!me) return { ok: false, error: 'bad_key' };
   if (str_(req.action) === 'usageTrack') return usageTrack_(me, req);
   // Fuel (Fuel.gs, its own page): handled before anything WAG records, so using it never shows up in WAG.
-  if (/^fuel(State|Log|Delete)$/.test(str_(req.action))) {
+  if (/^fuel/.test(str_(req.action))) {
     try { return fuelApi_(me, str_(req.action), req); } catch (fe) { return { ok: false, error: fe.message }; }
   }
   seenMark_(me);
