@@ -169,7 +169,7 @@ function fuelPublic_(r) {
   return { id: r.entry_id, at: r.created_at, day: r.local_date, time: r.local_time, when: r._when,
     text: r.text, thumb: r.thumb, photo2: r.photo2, extra: r.extra, hasPhoto: meta.hasPhoto !== false, pair: meta.pair,
     items: fuelItems_(r), calories: num_(r.calories, 0), summary: r.summary, question: r.question,
-    answer: r.answer, chat: meta.chat || [], pinned: !!meta.pinned, confirmed: !!meta.confirmed,
+    answer: r.answer, take: meta.take || '', chat: meta.chat || [], pinned: !!meta.pinned, confirmed: !!meta.confirmed,
     updated: r.updated_at, requestId: meta.requestId };
 }
 

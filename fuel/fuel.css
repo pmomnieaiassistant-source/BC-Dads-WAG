@@ -329,3 +329,12 @@ header .brand { padding: 0; background: none; border: 0; color: inherit; min-hei
 .split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
 .split span { display: grid; gap: 4px }
 input[type=range] { width: 100%; accent-color: var(--gold) }
+
+/* Claude's take on a meal */
+.entry { flex-wrap: wrap }
+.take { flex-basis: 100%; display: flex; gap: 8px; align-items: flex-start; text-align: left; justify-content: flex-start;
+  margin: -6px 0 12px; padding: 10px 12px; border-radius: 14px; background: #ffffff08; color: var(--sub); font-size: 13.5px; line-height: 1.4; min-height: 0 }
+.take svg { flex: none; margin-top: 2px; color: var(--gold) }
+.take span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden }
+.take.full { margin: 14px 0 4px; font-size: 15px; color: var(--white) }
+.take.full span { display: block }

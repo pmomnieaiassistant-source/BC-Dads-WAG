@@ -358,6 +358,7 @@ Object.assign(actions, {
   },
   log: () => sendLog(false), reply: () => sendLog(true),
   camera(target) { photoTarget = target; $('#camera').click(); },
+  takeFor(id) { return enqueue({ action: 'fuelLog', text: 'What is your nutrition take on this meal?', about: id }, 'reply'); },
   photos(target) { photoTarget = target; $('#photos').click(); },
   retry(id) { const q = queue.find(x => x.requestId === id); if (q) { delete q.error; cache({ queue }); drain(); } },
   editQueued(id) {

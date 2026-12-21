@@ -60,7 +60,8 @@ function entryCard(e) {
     '<span class="entry-copy"><b>' + esc(e.summary || e.text) + '</b><span class="sub">' + timeName(e.time) +
     ' · ' + (e.question ? '<span class="accent">Question</span>' : quality(e)) + '</span></span>' +
     '<span class="right"><b>' + format(e.calories) + '</b><small> kcal</small></span>', 'entry-main', e.id) +
-    tool('more', 'plus', e.items.length > 1 ? 'Repeat an item' : 'One more ' + e.items[0]?.name, e.id, 'circle') + '</div>';
+    tool('more', 'plus', e.items.length > 1 ? 'Repeat an item' : 'One more ' + e.items[0]?.name, e.id, 'circle') +
+    (e.take ? btn('entry', icon('sparkle', 14) + '<span>' + esc(e.take) + '</span>', 'take', e.id) : '') + '</div>';
 }
 function timeline(entries) {
   return entries.length ? '<div class="card rows">' + entries.map(entryCard).join('') + '</div>' :
@@ -240,7 +241,9 @@ function openEntry(id, keep = false) {
       (e.extra || []).map(image => '<img src="' + jpeg(image) + '" alt="Additional meal detail">').join('') + '</div>' : '') +
     '<div class="row controls">' + btn('pin', icon('pin', 16) + (e.pinned ? 'Pinned' : 'Pin usual'), e.pinned ? 'pill done' : 'pill', id) +
     btn('confirm', icon('check', 16) + (e.confirmed ? 'Confirmed' : 'Confirm'), e.confirmed ? 'pill done' : 'pill', id) +
-    tool('delete', 'trash', 'Delete meal', id, 'tool danger') + '</div>' + itemBreakdown(e) +
+    tool('delete', 'trash', 'Delete meal', id, 'tool danger') + '</div>' +
+    (e.take ? '<div class="take full">' + icon('sparkle', 16) + '<span>' + esc(e.take) + '</span></div>' :
+      btn('takeFor', icon('sparkle', 16) + 'Get Claude’s take on this meal', 'link', id)) + itemBreakdown(e) +
     btn('repeat', icon('sync', 18) + 'Log this whole entry again', 'secondary wide', id) +
     section('Meal conversation') + conversation(chat) +
     (queue.some(q => q.about === id) ? '<p class="sub">Reply saved. Check Capture for status.</p>' : '') +

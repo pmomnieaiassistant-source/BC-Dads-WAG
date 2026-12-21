@@ -7,13 +7,13 @@ var FUEL_ITEM_SCHEMA = { type: 'object', additionalProperties: false,
     source: { type: 'string', enum: ['label', 'confirmed', 'estimate'] }, servings: { type: 'number' }, extras: { type: 'number' },
     details: { type: 'string' }, matched: { type: 'string' } } };
 
-var FUEL_SCHEMA = { type: 'object', additionalProperties: false, required: ['action', 'entry_id', 'summary', 'items', 'question', 'reply', 'consumed'],
+var FUEL_SCHEMA = { type: 'object', additionalProperties: false, required: ['action', 'entry_id', 'summary', 'items', 'question', 'reply', 'consumed', 'take'],
   properties: {
     action: { type: 'string', enum: ['log', 'update', 'none'] },
     consumed: { type: 'string' },
     entry_id: { type: 'string' }, summary: { type: 'string' },
     items: { type: 'array', items: FUEL_ITEM_SCHEMA },
-    question: { type: 'string' }, reply: { type: 'string' } } };
+    question: { type: 'string' }, reply: { type: 'string' }, take: { type: 'string' } } };
 
 var FUEL_SYSTEM = [
   'You keep a private food and drink log for one person. Each message is a photo, a short note, or both: a food label, a plate of food, a drink, a beer can, a cup of coffee, or a note such as "3 scoops of this", "I had five of these", "another one of those", or a correction to an earlier entry.',
@@ -25,6 +25,7 @@ var FUEL_SYSTEM = [
   '- "items": everything in the entry (for "update", the full corrected list for that entry, not just the change). Per item: "name"; "quantity" and "unit" (e.g. 3 scoop, 12 fl oz, 1 can, 1 plate); "calories" for that whole quantity; "per_unit_calories"; protein, carbs and fat in grams; "alcohol_drinks" in US standard drinks (14 g alcohol; a 12 oz 5% beer is 1.0), 0 if none; "caffeine_mg", 0 if none; "category" (coffee for any coffee drink, alcohol for any alcoholic drink, drink for other drinks, meal, snack, dessert, other); "details" (what is in it and any assumption, e.g. "8 oz brewed coffee, 4 oz whole milk"); "matched": the exact name of the Saved food you reused, or empty.',
   '- "question": one short question only when the answer would change the calories a lot and you cannot tell (portion size, what milk, how many). Otherwise empty. Still give your best estimate in "items".',
   '- "reply": one short friendly sentence back, e.g. "Logged 2 Bud Lights, 220 calories." No emoji.',
+  '- "take": your honest nutrition take on the whole entry as eaten at that time of day, 2 or 3 short plain sentences. Cover how long it will keep them full and how it will affect their energy (protein, fiber, sugar, fat, refined carbs, alcohol, caffeine timing late in the day). When a clearly better everyday choice exists for the same moment, end with one specific swap, e.g. "Next time, Greek yogurt with berries and granola gives you similar sweetness with 20g of protein." When it is a good choice, say so briefly. Talk to them directly, no lecturing, no moralizing words like "bad" or "guilty", no medical claims. On "update", write a fresh take for the corrected entry; on "none", leave it empty unless they asked for your take on an entry.',
   '',
   'How to estimate:',
   '- Read nutrition labels exactly, and scale by what the person says they had ("3 scoops" of a label that lists 1 scoop).',
@@ -198,6 +199,8 @@ function fuelLog_(me, req, settings, tz) {
       if (row.question) row.answer = '';
       if (row.question && reply.indexOf(row.question) < 0) chat[chat.length - 1].assistant += ' ' + row.question;
     }
+    var take = str_(out.take).trim().slice(0, 600);
+    if (take) row._meta.take = take;
     while (JSON.stringify(chat).length > 38000) chat.shift();
     row._meta.chat = chat;
     row.model = ai.model;
