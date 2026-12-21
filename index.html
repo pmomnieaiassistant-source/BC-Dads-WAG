@@ -314,6 +314,7 @@ nav.tabs button.on{color:var(--lime)}
 .zb .z1{background:#4A505A}.zb .z2{background:#6F9BC9}.zb .z3{background:var(--lime)}.zb .z4{background:var(--orange)}.zb .z5{background:var(--red)}
 .wdet{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:13px;color:var(--mid)}.wdet b{color:var(--text)}
 .link{color:var(--lime);background:none;border:0;padding:0;font-weight:700;font-size:14px}
+.feedsync{padding:0 2px;font-size:13px}.feedsync .sub{font-size:13px}.feedsync .link:disabled{opacity:.5}
 .spin{opacity:.5}
 h2.h{font-size:18px}
 </style>
@@ -776,6 +777,8 @@ h2.h{font-size:18px}
   function updateSyncControls(){
     var sync=document.getElementById('syncBtn'),refresh=document.getElementById('refreshBtn');
     if(sync){sync.disabled=!!(ui.syncing||ui.refreshing||ui.busy);sync.classList.toggle('spin',!!ui.syncing);sync.textContent=ui.syncing?'Syncing…':'Sync WHOOP';}
+    var fs=document.getElementById('feedSync');
+    if(fs){fs.disabled=!!(ui.syncing||ui.refreshing||ui.busy);fs.textContent=ui.syncing?'Syncing…':'Sync now';}
     if(refresh){refresh.disabled=!!(ui.syncing||ui.refreshing||ui.busy);refresh.classList.toggle('spin',!!ui.refreshing);refresh.textContent=ui.refreshing?'Refreshing…':'Refresh app';}
   }
   function typing() { var a = document.activeElement; return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')); }
@@ -1163,6 +1166,7 @@ h2.h{font-size:18px}
   function viewFeed() {
     var h = oweCard();
     if ((S.me.sessions || S.me.prog) && window.WAGProg) h += WAGProg.feedCard();   // a workout in progress, or today's planned sessions (only you see these)
+    if (S.me.whoop === 'connected') h += feedSyncRow();
     if (S.me.whoop === 'reconnect') h += '<div class="banner">Your WHOOP got disconnected. Your past workouts are safe. <button class="link" data-a="connect">Reconnect WHOOP</button></div>';
     h += '<div class="row" style="flex-wrap:wrap">' + ['all', 'workouts', 'callouts', 'badges'].map(function (f) { return '<button class="pill' + (ui.filter === f ? ' on' : '') + '" data-a="filter" data-id="' + f + '">' + nice(f) + '</button>'; }).join('') + '</div>';
     if (ui.filter === 'badges') return h + badgeBoard(true);
@@ -1921,6 +1925,11 @@ h2.h{font-size:18px}
     var on = !!S.me.easy;
     return '<section class="card col" style="gap:10px"><div class="row between"><b>Easy mode</b><button class="pill' + (on ? ' lime' : '') + '" data-a="easyToggle" aria-pressed="' + on + '">' + (on ? 'On' : 'Off') + '</button></div>' +
       '<p class="sub">When you open the app, one big button logs a 30 minute easy workout for today. Handy if you used to just text it in.</p></section>';
+  }
+  // Top of the feed, for people with WHOOP: when it last synced, and a quick way to sync now.
+  function feedSyncRow(){
+    var last=S.lastSync?(ago(S.lastSync)==='now'?'just now':ago(S.lastSync)+' ago'):'not yet';
+    return '<div class="row between feedsync"><span class="sub">WHOOP synced '+esc(last)+'</span><button id="feedSync" class="link" data-a="syncNow"'+(ui.syncing||ui.refreshing||ui.busy?' disabled':'')+'>'+(ui.syncing?'Syncing…':'Sync now')+'</button></div>';
   }
   function syncSettingsCard(){
     var w={connected:'Connected',reconnect:'Reconnect needed',none:'Not connected'}[S.me.whoop]||'Not connected';
