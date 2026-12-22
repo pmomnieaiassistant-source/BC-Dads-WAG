@@ -144,3 +144,33 @@ assert.equal(checkin.expected, -2);
 assert.equal(checkin.suggest, -300);
 
 console.log('Fuel journal regression checks passed.');
+
+// Product lookup is isolated from journal data and can fail without losing a meal.
+const sourceUrl = 'https://example.org/product';
+const product = 'Example string cheese 28 g stick';
+const sample = { name: 'Example string cheese', lookup: product, source: 'estimate',
+  quantity: 2, servings: 2, calories: 130, carbs_g: 3, fat_g: 10, protein_g: 12 };
+const lookupAI = { result: { items: [sample] }, usage: {} };
+const response = { stop_reason: 'end_turn', content: [
+  { type: 'web_search_tool_result', content: [{ type: 'web_search_result', url: sourceUrl }] },
+  { type: 'text', text: JSON.stringify({ url: sourceUrl, calories: 80, carbs_g: 1, fat_g: null }) }
+] };
+let searches = 0;
+context.fuelAI_ = (person, settings, tz, system, query, schema, search) => {
+  searches++;
+  assert.equal(query, product);
+  assert.equal(search, true);
+  return context.fuelWebResult_(response);
+};
+const enrich = it => context.fuelEnrich_(me, {}, zone, [it], lookupAI);
+assert.equal(enrich({...sample, source:'label'}), false);
+assert.equal(searches, 0);
+const sticks = {...sample};
+assert.equal(enrich(sticks), true);
+assert.deepEqual([sticks.calories, sticks.carbs_g, sticks.fat_g, sticks.source, sticks.webUrl],
+  [160, 2, 10, 'estimate', sourceUrl]);
+response.content[0].content = [];
+assert.equal(enrich({...sample}), false);
+context.Logger = { log() {} };
+context.fuelAI_ = () => { throw Error('Search disabled'); };
+assert.equal(enrich({...sample}), false);

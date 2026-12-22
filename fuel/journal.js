@@ -42,6 +42,7 @@ function foodThumb(entry, size = '') {
 function quality(e) {
   if (e.confirmed || e.items.every(i => i.source === 'confirmed')) return 'Confirmed';
   if (e.items.every(i => i.source === 'label')) return 'Label';
+  if (e.items.every(i => i.source === 'web')) return 'Web';
   return 'Estimated';
 }
 function macro(name, value, cls) {
@@ -217,6 +218,8 @@ function itemBreakdown(e) {
     if (it.caffeine_mg) facts.push(format(it.caffeine_mg) + ' mg caffeine');
     return '<div class="ingredient"><div class="spread"><strong>' + esc(it.name) + '</strong><b>' + format(it.calories) + ' kcal</b></div>' +
       '<p class="sub">' + facts.join(' · ') + '</p>' + (it.details ? '<p>' + esc(it.details) + '</p>' : '') +
+      (it.webUrl && /^https:\/\/[a-z0-9.-]+\//i.test(it.webUrl) ? '<p><a class="link" target="_blank" rel="noopener noreferrer" href="' +
+        esc(it.webUrl) + '">Web source · ' + esc(it.webFacts) + '</a></p>' : '') +
       '<div class="spread"><small>' + (e.confirmed ? 'Confirmed' : esc(it.source || 'estimate')) +
       (it.matched ? ' · ' + esc(it.matched) : '') + '</small>' +
       btn('one', icon('plus', 16) + 'One more', 'link', e.id, 'data-index="' + index + '"') + '</div></div>';
