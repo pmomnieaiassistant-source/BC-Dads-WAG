@@ -32,12 +32,73 @@ function render() {
   });
 }
 
+// The number is the cell in pantry.webp, in reading order. Match prepared
+// foods before ingredients, e.g. an apple muffin or a cheese sandwich.
+const foodArt = [
+  ['muffin', 'Muffin', 6, /\bmuffins?\b/],
+  ['crackers', 'Crackers', 10, /\bcrackers?\b/],
+  ['sandwich', 'Sandwich', 7, /\bsandwich(?:es)?\b/],
+  ['quiche', 'Quiche', 9, /\bquiches?\b/],
+  ['soup', 'Soup', 8, /\b(?:soups?|broth)\b/],
+  ['bites', 'Energy bites', 14, /\b(?:power|energy|protein|oat)\s+(?:bites?|balls?)\b/],
+  ['shake', 'Shake', 15, /\b(?:milkshakes?|shakes?|smoothies?|whey)\b/],
+  ['seltzer', 'Seltzer', 12, /\b(?:seltzer|sparkling water|club soda)\b/],
+  ['latte', 'Iced latte', 4, /\b(?:iced? (?:\w+ ){0,2}(?:latte|macchiato)|(?:iced coffee|cold brew) with (?:\w+ ){0,2}(?:milk|cream))\b/],
+  ['black', 'Black coffee', 3, /\b(?:cold brew|iced coffee|black coffee|coffee black)\b/],
+  ['coffee', 'Coffee', 'coffee', /\b(?:coffee|espresso|latte|cappuccino|macchiato|americano)\b/],
+  ['beer', 'Beer', 'alcohol', /\b(?:beer|ipa|lager|ale|pilsner|stout)s?\b/],
+  ['gummies', 'Gummies', 11, /\bgumm(?:y|ies|i)\b/],
+  ['mints', 'Mints', 13, /\b(?:mints|breath mint)\b/],
+  ['string', 'String cheese', 5, /\b(?:string cheese|cheese sticks?)\b/],
+  ['slices', 'Sliced cheese', 2, /\b(?:american cheese|sliced cheese|cheese slices?|slices? (?:of )?cheese)\b/],
+  ['berries', 'Raspberries', 1, /\braspberr(?:y|ies)\b/],
+  ['apple', 'Apple', 0, /\bapples?\b/],
+  ['fruit', 'Fruit', 'snack', /\b(?:fruits?|oranges?|bananas?|berries|grapes?|pears?|strawberr(?:y|ies)|blueberr(?:y|ies))\b/],
+  ['meal', 'Meal', 'plate', /\bsalads?\b/]
+];
+function artFor(entry) {
+  const first = entry.items?.[0];
+  const category = first?.category;
+  const fallback = { coffee: 'coffee', alcohol: 'beer', snack: 'fruit', dessert: 'fruit', drink: 'drink' };
+  const name = [first?.name, entry.summary || (!first && entry.text), first?.matched]
+    .filter(Boolean).join(' | ').toLowerCase().replace(/[-,]+/g, ' ').replace(/\s+/g, ' ');
+  return foodArt.find(row => row[3].test(name)) ||
+    foodArt.find(row => row[0] === (fallback[category] || 'meal')) || ['drink', 'Drink', 'drink'];
+}
+function illustration([id, label, cell], size = '', extra = '') {
+  const sprite = typeof cell === 'number';
+  const position = sprite ? ' style="background-position:' + (cell % 4 * 100 / 3) + '% ' + (Math.floor(cell / 4) * 100 / 3) + '%"' : '';
+  return '<span class="food ' + (sprite ? 'pantry' : cell) + ' ' + size + '" data-art="' + id +
+    '" role="img" aria-label="' + label + ' illustration"' + position + extra + '>' +
+    (cell === 'drink' ? icon('drink', 23) : '') + '</span>';
+}
+function awaitingPhoto(e) {
+  return !e.thumb && e.hasPhoto && !e.loaded;
+}
 function foodThumb(entry, size = '') {
-  const type = entry.items?.[0]?.category;
-  const glyph = { snack: 'snack', dessert: 'snack', coffee: 'coffee', alcohol: 'alcohol', drink: 'drink' }[type] || 'plate';
   if (entry.thumb) return '<img class="food ' + size + '" src="' + jpeg(entry.thumb) + '" alt="">';
-  return '<span class="food ' + glyph + ' ' + size + '" ' +
-    (entry.id && entry.hasPhoto && !entry.loaded ? 'data-photo="' + esc(entry.id) + '"' : '') + '>' + icon(glyph, 23) + '</span>';
+  const lazy = entry.id && awaitingPhoto(entry) ? ' data-photo="' + esc(entry.id) + '"' : '';
+  return illustration(artFor(entry), size, lazy);
+}
+function imageLibrary(tab = '') {
+  const pictures = tab === 'photos';
+  const illustrated = fuel.entries.filter(e => !e.thumb && !awaitingPhoto(e));
+  const entries = pictures ? fuel.entries.filter(e => e.thumb || awaitingPhoto(e)) : illustrated;
+  const gallery = '<div class="art-grid">' + foodArt.map(art =>
+    '<div>' + illustration(art) + '<span>' + art[1] + '</span></div>').join('') + '</div>';
+  const rows = entries.map(e => '<div class="entry">' + btn('entry', foodThumb(e) +
+    '<span class="entry-copy"><b>' + esc(e.summary || e.text) + '</b><small>' + fullDate(e.day) +
+    ' · ' + (pictures ? timeName(e.time) : artFor(e)[1] + ' illustration') + '</small></span>' +
+    icon('right', 16), 'entry-main', e.id) + '</div>').join('');
+  openSheet('imageLibrary', 'Image library',
+    '<div class="switch">' + btn('imageLibrary', 'Illustrations', pictures ? '' : 'on', 'art', 'aria-pressed="' + !pictures + '"') +
+    btn('imageLibrary', 'Your photos', pictures ? 'on' : '', 'photos', 'aria-pressed="' + pictures + '"') + '</div>' +
+    (pictures ? '<p class="sub">Open an entry to see all its photos.</p>' :
+      '<p class="sub">Fuel uses these illustrations when you log without a photo. Your own photos always take priority.</p>' +
+      section('Illustrated entries', '<small>' + illustrated.length + '</small>')) +
+    (rows ? '<div class="card rows">' + rows + '</div>' : empty(pictures ? 'No photos yet' : 'No illustrated entries yet')) +
+    (pictures ? '' : section('All illustrations', '<small>' + foodArt.length + '</small>') + gallery));
+  watchPhotos();
 }
 function quality(e) {
   if (e.confirmed || e.items.every(i => i.source === 'confirmed')) return 'Confirmed';
@@ -239,7 +300,9 @@ function openEntry(id, keep = false) {
     btn('move', fullDate(e.when.slice(0, 10)) + ' · ' + timeName(e.time) + icon('edit', 15), 'time', id) + '</div>' +
     (e.thumb ? '<div class="meal-pics"><img src="' + jpeg(e.thumb) + '" alt="Meal">' +
       (e.photo2 ? '<img src="' + jpeg(e.photo2) + '" alt="' + (e.pair === 'after' ? 'Leftovers' : 'Detail') + '">' : '') +
-      (e.extra || []).map(image => '<img src="' + jpeg(image) + '" alt="Additional meal detail">').join('') + '</div>' : '') +
+      (e.extra || []).map(image => '<img src="' + jpeg(image) + '" alt="Additional meal detail">').join('') + '</div>' :
+      '<div class="row art-detail">' + foodThumb(e) + '<span class="sub">' +
+      (awaitingPhoto(e) ? 'Loading photo…' : artFor(e)[1] + ' illustration') + '</span></div>') +
     '<div class="row controls">' + btn('pin', icon('pin', 16) + (e.pinned ? 'Pinned' : 'Pin usual'), e.pinned ? 'pill done' : 'pill', id) +
     btn('confirm', icon('check', 16) + (e.confirmed ? 'Confirmed' : 'Confirm'), e.confirmed ? 'pill done' : 'pill', id) +
     tool('delete', 'trash', 'Delete meal', id, 'tool danger') + '</div>' + itemBreakdown(e) +
@@ -247,6 +310,7 @@ function openEntry(id, keep = false) {
     section('Meal conversation') + conversation(chat) +
     (queue.some(q => q.about === id) ? '<p class="sub">Reply saved. Check Capture for status.</p>' : '') +
     '<div id="response">' + composer(reply, true) + '</div>', keep);
+  if (awaitingPhoto(e)) watchPhotos();
 }
 function timeDialog(when, id) {
   openSheet('when', 'When did you have it?', '<label for="timeValue">Date and time · ' + esc(zone()) +
@@ -262,6 +326,7 @@ Object.assign(actions, {
     render();
   },
   day(id) { selected = id; render(); },
+  imageLibrary,
   entry: id => openEntry(id),
   usuals: openUsuals,
   checkout: openCheckout,

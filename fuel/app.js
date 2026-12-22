@@ -362,6 +362,7 @@ Object.assign(actions, {
     openSheet('settings', 'Fuel Log', '<p>Signed in as <b>' + esc(fuel.name) + '</b></p>' +
       btn('profile', icon('target') + 'Targets & goals', 'secondary wide') +
       '<p class="sub">Days run from 4 am to 4 am in ' + esc(zone()) + '. Fuel records are stored in the WAG spreadsheet and visible to its editors.</p>' +
+      btn('imageLibrary', icon('image') + 'Image library', 'secondary wide') +
       btn('whoop', icon('heart') + 'WHOOP connection', 'secondary wide') +
       btn('signOut', 'Sign out on this device', 'secondary wide'));
   },
