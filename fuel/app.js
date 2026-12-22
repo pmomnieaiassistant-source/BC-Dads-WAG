@@ -63,6 +63,17 @@ function schedulePhoto() {
 function cache(changes) {
   locally(changes).catch(() => notice('Unable to update the offline copy.'));
 }
+const connectionError = 'Connection interrupted. Please retry.';
+function resumeSync() {
+  if (!key) return;
+  if (!navigator.onLine) return refresh();
+  // Only re-arm transport failures on a new lifecycle event, never in drain's loop.
+  for (const item of queue) {
+    if (item.error === connectionError) delete item.error;
+  }
+  drain();
+  return refresh();
+}
 async function api(action, data = {}) {
   const owner = key, controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 115000);
@@ -80,7 +91,7 @@ async function api(action, data = {}) {
     return result;
   } catch (error) {
     if (error.name === 'AbortError' || error instanceof TypeError || error instanceof SyntaxError) {
-      throw new Error('Connection interrupted. Please retry.');
+      throw new Error(connectionError);
     }
     throw error;
   } finally { clearTimeout(timer); }
@@ -141,7 +152,7 @@ async function start() {
       schedulePhoto();
     }
   } catch (err) { toast('Please enable local storage to save captures.', true); }
-  await refresh();
+  await resumeSync();
   if (draft.autoAt) schedulePhoto();
 }
 function navigate(name) {
@@ -431,9 +442,10 @@ sheet.addEventListener('click', e => {
 });
 $('#camera').addEventListener('change', onPhoto);
 $('#photos').addEventListener('change', onPhoto);
-window.addEventListener('online', () => { drain(); refresh(); });
+window.addEventListener('online', resumeSync);
+window.addEventListener('pageshow', event => { if (event.persisted) resumeSync(); });
 document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && key) { schedulePhoto(); refresh(); }
+  if (!document.hidden && key) { schedulePhoto(); resumeSync(); }
 });
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
 start();
