@@ -4,8 +4,14 @@ var FUEL_PROFILE_DEFAULTS = { sex: '', birth: '', height_in: null, goal_lb: null
   protein_pct: 32, carbs_pct: 38, fat_pct: 30, drinks_week: null, adjust: 0 };
 var FUEL_MAX_DEFICIT = 500;
 
-function fuelProfile_(notes) {
-  return Object.assign({}, FUEL_PROFILE_DEFAULTS, (notes.profile && notes.profile.me) || {});
+function fuelProfile_(notes, today) {
+  var p = Object.assign({}, FUEL_PROFILE_DEFAULTS, (notes.profile && notes.profile.me) || {});
+  var active = today && fuelActiveWeek_(notes, today);
+  if (active && (!p.manualAt || active.at > p.manualAt)) {
+    p.deficit = active.deficit;
+    p.drinks_week = active.drinks_week;
+  }
+  return p;
 }
 
 function fuelCleanProfile_(value, prior) {
@@ -88,7 +94,7 @@ function fuelTargets_(profile, days, burns, weights, whoop, today) {
   var weight = fuelLatestWeight_(weights, today, whoop);
   var age = fuelAge_(profile.birth, today);
   var recent = [];
-  for (var i = 1; i <= 7; i++) {
+  for (var i = 1; i <= 14; i++) {
     var day = addDays_(today, -i);
     if (burns[day] > 0) recent.push(burns[day]);
   }
@@ -102,6 +108,7 @@ function fuelTargets_(profile, days, burns, weights, whoop, today) {
     });
     return t;
   }
+  t.base = base;
   t.maintenance = base + t.adjust;
   t.calories = Math.max(1200, t.maintenance - profile.deficit);
   t.protein = Math.round(t.calories * profile.protein_pct / 100 / 4);
@@ -119,7 +126,7 @@ function fuelTargets_(profile, days, burns, weights, whoop, today) {
 // Uses complete days only. Suggests a maintenance correction when the gap is
 // larger than 100 kcal a day.
 function fuelCheckin_(days, burns, weights, today, adjust) {
-  var end = addDays_(today, -1), start = addDays_(today, -21);
+  var end = addDays_(today, -1), start = addDays_(today, -28);
   function avg(from, to) {
     return fuelMean_(Object.keys(weights).filter(function(d) { return d >= from && d <= to && weights[d] > 0; })
       .map(function(d) { return weights[d]; }));
@@ -132,9 +139,10 @@ function fuelCheckin_(days, burns, weights, today, adjust) {
   var before = avg(start, addDays_(start, 6)), after = avg(addDays_(end, -6), end);
   var result = { days: balance.length, weighIns: before != null && after != null };
   if (balance.length < 10 || before == null || after == null) return result;
-  var expected = -fuelMean_(balance) * 14 / 3500;
+  // Centers of the first and last seven-day weight windows are 21 days apart.
+  var expected = -fuelMean_(balance) * 21 / 3500;
   var actual = after - before;
-  var correction = Math.round(-(actual - expected) * 3500 / 14 / 50) * 50;
+  var correction = Math.round(-(actual - expected) * 3500 / 21 / 50) * 50;
   result.expected = round2_(expected);
   result.actual = round2_(actual);
   if (Math.abs(correction) >= 100) result.suggest = Math.max(-300, Math.min(300, correction));
@@ -144,11 +152,21 @@ function fuelCheckin_(days, burns, weights, today, adjust) {
 function fuelTargetsFor_(me, notes, days, today) {
   var complete = {};
   Object.keys(days).forEach(function(d) { complete[d] = Object.assign({}, days[d], { complete: !!notes.complete[d] }); });
-  return fuelTargets_(fuelProfile_(notes), complete, fuelBurns_(me), notes.weight, fuelWhoopProfile_(me), today);
+  var p = fuelProfile_(notes, today);
+  var t = fuelTargets_(p, complete, fuelBurns_(me), notes.weight, fuelWhoopProfile_(me), today);
+  var a = fuelActiveWeek_(notes, today);
+  if (a && a.protein && t.calories && (!p.manualAt || a.at > p.manualAt) && a.protein * 4 <= t.calories * 0.7) {
+    t.protein = a.protein;
+    var rest = t.calories - 4 * t.protein;
+    t.carbs = Math.round(rest * p.carbs_pct / (p.carbs_pct + p.fat_pct) / 4);
+    t.fat = Math.round(rest * p.fat_pct / (p.carbs_pct + p.fat_pct) / 9);
+  }
+  t.tracking = !!(a && a.tracking);
+  return t;
 }
 
 function fuelRemaining_(targets, day) {
-  if (!targets || !targets.calories) return null;
+  if (!targets || targets.tracking || !targets.calories) return null;
   day = day || {};
   return { calories: Math.round(targets.calories - (day.cal || 0)), protein: Math.round(targets.protein - (day.protein || 0)),
     carbs: Math.round(targets.carbs - (day.carbs || 0)), fat: Math.round(targets.fat - (day.fat || 0)) };
@@ -184,6 +202,7 @@ function fuelPlan_(me, req, settings, tz) {
   var rows = fuelRows_(me);
   var notes = fuelNotes_(me), days = fuelNutrition_(rows), today = fuelDay_(new Date(), tz);
   var targets = fuelTargetsFor_(me, notes, days, today);
+  if (targets.tracking) throw new Error('Tracking only this week.');
   if (!targets.calories) throw new Error('Set up your profile first: tap the Fuel Log logo.');
   var left = fuelRemaining_(targets, days[today]);
   var eaten = rows.filter(function(r) { return r.local_date === today; }).map(function(r) {

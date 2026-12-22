@@ -49,12 +49,12 @@ function macro(name, value, cls) {
   return '<span class="macro ' + cls + '">' + name + ' <strong>' + format(value || 0, 0) + 'g</strong></span>';
 }
 function dayCard(d, label) {
-  const left = fuel.left;
+  const left = view === 'capture' ? fuel.left : null;
   return '<div class="daily"><div class="daily-top"><div class="eyebrow">' + label + '</div>' +
-    '<div class="calories">' + format(d.cal || 0) + '<small> kcal' + (fuel.targets?.calories ? ' of ' + format(fuel.targets.calories) : '') + '</small></div></div>' +
+    '<div class="calories">' + format(d.cal || 0) + '<small> kcal' + (left ? ' of ' + format(fuel.targets.calories) : '') + '</small></div></div>' +
     '<div class="macros">' + macro('Protein', d.protein, 'ruby') + macro('Carbs', d.carbs, 'gold') + macro('Fat', d.fat, 'mint') + '</div>' +
     (left ? btn('tab', (left.calories >= 0 ? format(left.calories) + ' kcal left' : format(-left.calories) + ' kcal over') +
-      ' · ' + format(Math.max(0, left.protein)) + 'g protein to go ' + icon('right', 15), 'link', 'plan') : '') + '</div>';
+      ' · ' + format(Math.max(0, left.protein)) + 'g protein to go ' + icon('right', 15), 'link', 'log') : '') + '</div>';
 }
 function entryCard(e) {
   return '<div class="entry">' + btn('entry', foodThumb(e) +
@@ -100,16 +100,13 @@ function captureScreen(day) {
   const usuals = getUsuals();
   const quick = usuals.filter(x => x.e.pinned || x.count >= 2);
   const recent = quick.length ? quick : usuals;
-  const afterDinner = nowLocal().slice(11, 13) >= '18' || nowLocal().slice(11, 13) < '04';
+
   return '<div class="columns"><div>' + dayCard(fuel.days[day] || {}, 'Today’s intake') +
     '<div id="composer" class="card compose">' + composer(draft) + '</div>' + queued() +
     (recent.length ? section(quick.length ? 'My usuals' : 'Log again', btn('usuals', 'View all ' + icon('right', 15), 'link')) +
       '<div class="rail">' + recent.slice(0, 8).map(x => usual(x.e)).join('') + '</div>' : '') +
-    '</div><div>' + section('Today’s log', btn('pickDay', 'History ' + icon('right', 15), 'link')) + timeline(list) +
-    (list.length && (afterDinner || fuel.complete[day]) ? checkout(day) : '') +
-    (list.length ? '<div class="today-stats">' + metric('Coffees today', format(fuel.stats.coffeeToday)) +
-      metric('Drinks this week', format(fuel.stats.drinksWeek), 'standard drinks') +
-      metric('7-day avg', format(fuel.stats.calAvg7, 0) + ' kcal', 'logged days') + '</div>' : '') + '</div></div>';
+    '</div><div>' + section('Recent entries', btn('tab', 'Full log ' + icon('right', 15), 'link', 'log')) +
+    timeline(list.slice(0, 3)) + '</div></div>';
 }
 function composer(data, chat = false) {
   const pics = data.image ? [data.image, data.image2].filter(Boolean) : [];
@@ -215,6 +212,8 @@ function itemBreakdown(e) {
     const facts = [format(it.quantity) + ' ' + esc(it.unit), format(it.protein_g) + 'g protein',
       format(it.carbs_g) + 'g carbs', format(it.fat_g) + 'g fat'];
     if (it.alcohol_drinks) facts.push(format(it.alcohol_drinks) + ' std. drinks');
+    if (it.sugar_g != null) facts.push(format(it.sugar_g) + 'g total sugar');
+    if (it.added_sugar_g != null) facts.push(format(it.added_sugar_g) + 'g added sugar');
     if (it.caffeine_mg) facts.push(format(it.caffeine_mg) + ' mg caffeine');
     return '<div class="ingredient"><div class="spread"><strong>' + esc(it.name) + '</strong><b>' + format(it.calories) + ' kcal</b></div>' +
       '<p class="sub">' + facts.join(' · ') + '</p>' + (it.details ? '<p>' + esc(it.details) + '</p>' : '') +

@@ -17,7 +17,7 @@ const context = vm.createContext({
     getUuid: require('node:crypto').randomUUID
   }
 });
-for (const name of ['Code', 'Program', 'Fuel', 'FuelAI', 'FuelWhoop', 'FuelInsights', 'FuelPlan']) {
+for (const name of ['Code', 'Program', 'Fuel', 'FuelAI', 'FuelWhoop', 'FuelInsights', 'FuelPlan', 'FuelCoach']) {
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../apps-script/' + name + '.gs'), 'utf8'), context);
 }
 
@@ -135,12 +135,12 @@ assert.equal(targets.weeks, 13);
 assert.equal(context.fuelTally_({ calories: 500, protein: 40, carbs: -10, fat: 0 }), 'Left today: 500 cal · 40g protein · 10g carbs over · 0g fat.');
 // Check-in: flat weight against a predicted loss suggests a lower maintenance.
 const days = {}, burns = {}, weights = {};
-for (let i = 1; i <= 21; i++) {
+for (let i = 1; i <= 28; i++) {
   const d = context.addDays_('2026-12-22', -i);
   days[d] = { cal: 2300, complete: true }; burns[d] = 2800; weights[d] = 200;
 }
 const checkin = context.fuelCheckin_(days, burns, weights, '2026-12-22', 0);
-assert.equal(checkin.expected, -2);
+assert.equal(checkin.expected, -3);
 assert.equal(checkin.suggest, -300);
 
 console.log('Fuel journal regression checks passed.');
@@ -174,3 +174,61 @@ assert.equal(enrich({...sample}), false);
 context.Logger = { log() {} };
 context.fuelAI_ = () => { throw Error('Search disabled'); };
 assert.equal(enrich({...sample}), false);
+
+// Coaching uses only the previous fourteen days, including day fourteen.
+const windowBurn = {'2026-12-22':9500,'2026-12-21':2500,'2026-12-18':2600,'2026-12-08':3000,'2026-12-07':9999};
+assert.equal(context.fuelTargets_(context.FUEL_PROFILE_DEFAULTS, {}, windowBurn, {}, {}, '2026-12-22').base, 2700);
+assert.equal(context.fuelWeekStart_('2026-12-22'), '2026-12-20');
+const sugarFood = context.fuelCleanItem_({...sample,sugar_g:14,added_sugar_g:6});
+const single = context.fuelOne_(sugarFood);
+assert.equal(single.sugar_g, 7);
+assert.equal(single.added_sugar_g, 3);
+const sugarDay = context.fuelNutrition_([{...row,items:JSON.stringify([single, coffee])}])['2026-01-01'];
+assert.equal(sugarDay.sugar,7);
+assert.equal(sugarDay.addedSugar,3);
+assert.equal(sugarDay.addedSugarPartial,true);
+assert.equal(context.fuelCleanItem_(coffee).sugar_g,null);
+const wk = api('fuelState').fuel.coaching.week;
+const proposal = {title:'Small steps', win:'Good start',focus:'Keep protein steady.', tip:'Try yogurt', rules:'Maintain for two weeks',
+  answer:'Here’s a draft.',propose:true,tracking:false,temporary:false,deficit:75,protein:125,caffeine:240,addedSugar:35,drinks_week:10};
+context.fuelAI_ = (person,settings,tz,system,query) => {
+  assert.equal(system,context.FUEL_COACH_PROMPT);
+  assert.equal(JSON.parse(query).today,context.fuelDay_(new Date(),tz));
+  return {result:proposal};
+};
+function coach(id,op,data={}) {
+  const revision=api('fuelState').fuel.coaching.cards[id]?.revision || '';
+  return api('fuelCoach',{id,op,revision,...data});
+}
+assert.equal(coach('master','draft').ok,true);
+assert.equal(coach('master','approve',{automatic:true}).fuel.profile.deficit,0);
+assert.equal(coach(wk,'draft').fuel.profile.deficit,0);
+assert.equal(coach(wk,'approve',{revision:'stale'}).ok,false);
+const accepted=coach(wk,'approve').fuel;
+assert.equal(accepted.targets.deficit,75);
+assert.equal(accepted.targets.protein,125);
+assert.equal(accepted.profile.drinks_week,10);
+assert.equal(coach(wk,'chat',{text:'Try tracking only'}).fuel.coaching.cards[wk].chat.length,2);
+assert.equal(coach(wk,'discard').fuel.coaching.cards[wk].approved.deficit,75);
+assert.equal(coach('2000-01-01','chat',{text:'change history'}).ok,false);
+assert.equal(coach(wk,'approve',{k:'other'}).error,'not_allowed');
+const prev=context.addDays_(wk,-7);
+assert.equal(context.fuelActiveWeek_({coach:{[prev]:{approved:proposal},[wk]:{approved:{temporary:true}}}},context.addDays_(wk,7)),proposal);
+context.appendRows_('Fuel_Journal',[{participant_id:'a',kind:'opie',id:'example01',data:JSON.stringify({text:'Go slower',scope:'master'})}]);
+assert.equal(api('fuelState').fuel.coaching.inbox.length,1);
+assert.equal(coach('master','chat',{inbox:'example01',text:'Go slower'}).fuel.coaching.inbox.length,0);
+console.log('Fuel coaching checks passed');
+
+// Automatic proposals are opt-in, generated once, and never apply themselves.
+const props = {};
+context.PropertiesService = { getScriptProperties: () => ({
+  getProperty:k=>props[k], setProperty:(k,v)=>{props[k]=v;}
+}) };
+db.Fuel_Journal=db.Fuel_Journal.filter(r=>r.kind!=='coach'||r.id==='master');
+context.fuelHourly_();
+const weekly = api('fuelState').fuel.coaching.cards[wk];
+assert.ok(weekly.draft);
+assert.equal(weekly.approved,undefined);
+context.fuelHourly_();
+assert.equal(api('fuelState').fuel.coaching.cards[wk].revision,weekly.revision);
+assert.equal(api('fuelState').fuel.profile.deficit,0);

@@ -19,7 +19,7 @@ async function loadInsights(force = false) {
     cache({ insights });
     const status = insights.whoop;
     if (!force && status.enabled && !status.synced) return loadInsights(true);
-    if (force) toast('WHOOP synced');
+    if (force) { toast('WHOOP synced'); refresh(true); }
   } catch (err) {
     if (token === healthRequest) insightsError = err.message;
   } finally {
@@ -128,6 +128,11 @@ function habits(logged, full) {
     (logged.length ? '<div class="metrics">' + metric('Alcohol', format(drinks), format(sum(logged, 'alcohol')) + ' std. drinks') +
       metric('Coffee', format(sum(logged, 'coffee')), format(average(logged, 'caffeine'), 0) + ' mg/day¹') +
       metric('After 11 pm', format(late), 'nights') + '</div><small>¹ Total caffeine per logged day.</small>' +
+      ['sugar','addedSugar'].map(k => {
+        const known = logged.filter(d => d[k] != null && !d[k + 'Partial']);
+        return statLine(k === 'sugar' ? 'Total sugar' : 'Added sugar', known.length ?
+          format(average(known, k)) + ' g/day · ' + known.length + ' days' : '—');
+      }).join('') + '<small>Only logged days with values for every item. May include estimates.</small>' +
       statLine('Avg. eating window', span == null ? '—' : duration(Math.round(span))) +
       (windows.length ? '<small>First to last food on ' + windows.length + ' complete days with 2+ meals or snacks.</small>' :
         '<small>Mark a day with two or more food entries complete to see your eating window.</small>') +

@@ -5,7 +5,7 @@ let logDay = '', planResult = null, planning = false, planDraft = '';
 
 function ring(label, value, target, unit, color) {
   const pct = target > 0 ? value / target : 0;
-  const over = pct > 1.05;
+  const over = label !== 'Protein' && pct > 1.05;
   const length = 2 * Math.PI * 34;
   const dash = Math.min(1, pct) * length;
   return '<div class="ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" class="track"/>' +
@@ -21,27 +21,33 @@ function setupCard() {
     icon('right'), 'card suggestion');
 }
 function ringsCard(day) {
+  if (day !== today() || fuel.targets?.tracking) {
+    return dayCard(fuel.days[day] || {}, day === today() ? 'Tracking only' : 'Logged intake');
+  }
   if (!hasTargets()) return setupCard();
   const d = fuel.days[day] || {}, t = fuel.targets;
-  return '<div class="card rings" id="dayRings">' + ring('Calories', d.cal || 0, t.calories, '', 'var(--gold)') +
+  return '<div class="card rings" id="dayRings">' + btn('breakdown', ring('Calories', d.cal || 0, t.calories, '', 'var(--gold)'), 'cal-ring', '', 'aria-label="How calories are calculated"') +
     ring('Protein', d.protein || 0, t.protein, 'g', 'var(--rose)') + ring('Carbs', d.carbs || 0, t.carbs, 'g', '#f4d35e') +
     ring('Fat', d.fat || 0, t.fat, 'g', 'var(--mint)') + '</div>';
 }
 function weekDrinks(day) {
-  const monday = add(day, -((dateOf(day).getUTCDay() + 6) % 7));
+  const sunday = add(day, -dateOf(day).getUTCDay());
   let total = 0;
-  for (let i = 0; i < 7; i++) total += fuel.days[add(monday, i)]?.alcohol || 0;
+  for (let i = 0; i < 7; i++) total += fuel.days[add(sunday, i)]?.alcohol || 0;
   return total;
 }
 function chips(day) {
-  const d = fuel.days[day] || {}, goal = fuel.profile?.drinks_week;
-  const drinks = weekDrinks(day);
+  const d = fuel.days[day] || {}, current = day === today() && !fuel.targets?.tracking;
+  const a = current ? fuel.coaching?.active : null, goal = current ? fuel.profile?.drinks_week : null;
+  const sugar = field => d[field] == null ? '—' : format(d[field]) + ' g' + (d[field + 'Partial'] ? '+' : '');
+  const cap = (limit, unit, alt) => limit != null ? 'Goal ≤ ' + format(limit) + unit : alt;
   return '<div class="today-stats">' +
-    metric('Caffeine', format(d.caffeine || 0, 0) + ' mg', d.lastCaffeine ? 'last at ' + clock(d.lastCaffeine) : 'none logged') +
-    metric('Drinks this week', format(drinks) + (goal != null ? ' / ' + format(goal) : ''),
-      goal != null && drinks > goal ? '<span class="warning">over your goal</span>' : 'standard drinks') +
-    metric('Weight', fuel.targets?.weight ? format(fuel.targets.weight.lb) + ' lb' : '—',
-      fuel.profile?.goal_lb ? 'goal ' + format(fuel.profile.goal_lb) + ' lb' : '') + '</div>';
+    metric('Caffeine', format(d.caffeine || 0, 0) + ' mg', cap(a?.caffeine, ' mg', d.lastCaffeine ? 'last ' + clock(d.lastCaffeine) : 'logged')) +
+    metric('Weekly drinks', format(weekDrinks(day)) + (goal != null ? ' / ' + format(goal) : ''), 'standard · Sun–Sat') +
+    metric('Added sugar', sugar('addedSugar'), cap(a?.addedSugar, ' g', 'Total ' + sugar('sugar'))) + '</div>' +
+    '<div class="spread sub"><small>' + (a?.addedSugar != null ? 'Total sugar ' + sugar('sugar') + ' · ' : '') +
+    (d.addedSugarPartial || d.sugarPartial ? '+ partial · — unknown' : 'Includes estimated nutrition') + '</small>' +
+    (current && hasTargets() ? btn('ideas', 'Meal ideas ' + icon('sparkle', 16), 'link') : '') + '</div>';
 }
 function logScreen() {
   const now = today();
@@ -52,48 +58,23 @@ function logScreen() {
     btn('pickDay', icon('calendar', 18), 'pill', '', 'aria-label="Calendar and search"') + '</div></div>' +
     '<div class="day-switch">' + tool('logDay', 'left', 'Previous day', '-1') + '<strong>' + dayName(logDay) + '</strong>' +
     btn('logDay', icon('right'), 'tool', '1', 'aria-label="Next day" ' + (logDay >= now ? 'disabled' : '')) + '</div>' +
-    ringsCard(logDay) + chips(logDay) +
+    ringsCard(logDay) +
+    (logDay === now && fuel.left ? '<div class="spread runway"><b>' + format(Math.abs(fuel.left.calories)) +
+      (fuel.left.calories < 0 ? ' kcal over' : ' kcal left') + '</b>' + btn('breakdown', 'How it’s calculated ' + icon('right', 14), 'link') + '</div>' : '') +
+    chips(logDay) +
     section('Meals', '<b class="sub">' + format(fuel.days[logDay]?.cal || 0) + ' kcal</b>') + timeline(list) +
     (list.length ? checkout(logDay) : '') +
     (logDay !== now ? btn('past', icon('plus') + 'Add to ' + dateName(logDay), 'secondary wide', logDay) : '');
 }
 
-function leftLine(name, value, unit, cls) {
-  return '<div class="left-line"><span>' + name + '</span><b class="' + (value < 0 ? 'warning' : cls) + '">' +
-    format(Math.abs(value), 0) + unit + (value < 0 ? ' over' : ' left') + '</b></div>';
-}
-function checkinCard() {
-  const c = fuel.targets?.checkin;
-  if (!c?.suggest) {
-    if (!c || c.weighIns) return '';
-    return '<div class="card pad"><b>Weekly check-in</b><p class="sub">Weigh in a few times a week and mark days complete. After about two weeks Fuel compares your weight trend with what your logging predicts.</p>' +
-      btn('weight', icon('plus', 16) + 'Weigh in', 'link') + '</div>';
-  }
-  const direction = c.suggest < 0 ? 'lower' : 'raise';
-  return '<div class="card pad checkin"><b>Weekly check-in</b><p>Over the last three weeks your logging predicted ' +
-    (c.expected <= 0 ? 'a ' + format(-c.expected) + ' lb loss' : 'a ' + format(c.expected) + ' lb gain') +
-    '. Your weight changed ' + (c.actual > 0 ? '+' : '') + format(c.actual) + ' lb.</p><p class="sub">WHOOP may be ' +
-    (c.suggest < 0 ? 'overestimating' : 'underestimating') + ' your burn, or some food is going unlogged.</p>' +
-    btn('calibrate', (c.suggest < 0 ? 'Lower' : 'Raise') + ' my target ' + format(Math.abs(c.suggest)) + ' cal', 'primary wide', c.suggest) +
-    '<small>This would ' + direction + ' your maintenance estimate. You can reset it in your profile.</small></div>';
-}
 function idea(it) {
   return '<div class="idea"><div class="spread"><b>' + esc(it.name) + '</b><b>' + format(it.calories) + ' <small>kcal</small></b></div>' +
     '<p class="sub">' + (it.usual ? '<span class="mint">Your usual</span> · ' : '') + esc(it.why) + '</p>' +
     '<div class="spread"><div class="macros">' + macro('P', it.protein_g, 'ruby') + macro('C', it.carbs_g, 'gold') + macro('F', it.fat_g, 'mint') +
     '</div>' + btn('logIdea', icon('plus', 16) + 'I ate this', 'link', it.name) + '</div></div>';
 }
-function planScreen() {
-  const title = '<div class="page-title"><h1>Today’s plan</h1>' + btn('profile', icon('target', 18) + 'Targets', 'pill') + '</div>';
-  if (!hasTargets()) return title + setupCard();
-  const left = fuel.left, t = fuel.targets;
-  return title + '<div class="columns"><div><div class="card pad plan-left"><div class="eyebrow">Left today</div>' +
-    '<div class="calories' + (left.calories < 0 ? ' warning' : '') + '">' + format(Math.abs(left.calories)) + '<small> kcal' +
-    (left.calories < 0 ? ' over' : '') + '</small></div>' + leftLine('Protein', left.protein, 'g', 'ruby') +
-    leftLine('Carbs', left.carbs, 'g', 'gold') + leftLine('Fat', left.fat, 'g', 'mint') +
-    '<small>Target ' + format(t.calories) + ' kcal: ' + (t.source === 'whoop' ? 'WHOOP 7-day burn ' : 'estimated maintenance ') +
-    format(t.maintenance) + (t.deficit ? ' minus ' + format(t.deficit) : '') + '.</small></div>' + checkinCard() + '</div><div>' +
-    section('What to eat', planResult ? btn('suggest', icon('sync', 16) + 'Refresh', 'link') : '') +
+function openIdeas() {
+  openSheet('ideas', 'Meal ideas', section('What to eat', planResult ? btn('suggest', icon('sync', 16) + 'Refresh', 'link') : '') +
     (planning ? '<div class="opening small"><span class="spinner"></span>Planning…</div>' :
       planResult ? '<div class="card pad"><p>' + esc(planResult.answer) + '</p>' + planResult.ideas.map(idea).join('') + '</div>' :
       btn('suggest', icon('sparkle', 20) + 'Suggest what to eat', 'primary wide')) +
@@ -101,21 +82,23 @@ function planScreen() {
     'aria-label="Ask about today" placeholder="What if I get a burrito for dinner?">' + esc(planDraft) + '</textarea>' +
     '<div class="spread">' + tool('speak', 'mic', 'Dictate a question', 'plan') +
     '<button type="submit" class="submit"' + (planning ? ' disabled' : '') + '>Ask ' + icon('arrow', 16) + '</button></div></div></form>' +
-    '<p class="sub">Your targets, today’s meals and saved foods go to Claude.</p></div></div>';
+    '<p class="sub">Your targets, today’s meals and saved foods go to Claude.</p>');
 }
 async function suggest(text = '') {
   if (planning) return;
   planning = true;
-  if (view === 'plan') render();
+  if (panel === 'ideas') openIdeas();
+  let failure;
   try {
     const result = await api('fuelPlan', { text });
     planResult = { answer: result.answer, ideas: result.ideas || [], question: text };
     planDraft = '';
   } catch (err) {
-    notice(err.message);
+    failure = err.message;
   } finally {
     planning = false;
-    if (view === 'plan') render();
+    if (panel === 'ideas') openIdeas();
+    if (failure) notice(failure);
   }
 }
 
@@ -131,7 +114,7 @@ function openProfile() {
   openSheet('profile', 'Your targets', summary +
     '<label for="deficit">Daily deficit · <b id="deficitValue">' + format(p.deficit || 0) + ' kcal</b></label>' +
     '<input type="range" id="deficit" min="0" max="500" step="25" value="' + (p.deficit || 0) + '">' +
-    '<small>Start at 0 to learn your maintenance, then work up to 300–500.</small>' +
+    '<small>Zero means maintenance. Manual targets override the current weekly macro and alcohol goals.</small>' +
     '<label>Macro split · <span id="splitSum">' + (p.protein_pct + p.carbs_pct + p.fat_pct) + '%</span></label><div class="split">' +
     [['protein_pct', 'Protein'], ['carbs_pct', 'Carbs'], ['fat_pct', 'Fat']].map(([k, name]) =>
       '<span><input type="number" id="' + k + '" min="5" max="70" step="1" inputmode="numeric" value="' + p[k] + '"><small>' + name + ' %</small></span>').join('') +
@@ -172,7 +155,18 @@ document.addEventListener('submit', e => {
 document.addEventListener('input', e => { if (e.target.id === 'planText') planDraft = e.target.value; });
 
 Object.assign(actions, {
-  profile: openProfile,
+  profile: openProfile, ideas: openIdeas,
+  breakdown() {
+    const t = fuel.targets;
+    openSheet('breakdown', 'Today’s calories',
+      '<div class="report"><small>Daily target</small><strong>' + format(t.calories) + ' kcal</strong><span>Estimated, updated daily</span></div>' +
+      statLine(t.source === 'whoop' ? 'WHOOP · ' + t.whoopDays + ' of 14 prior days' : 'Profile estimate', format(t.base ?? t.maintenance - t.adjust)) +
+      (t.adjust ? statLine('Calibration', format(t.adjust)) : '') + statLine('Maintenance', format(t.maintenance)) +
+      statLine('Agreed deficit', '−' + format(t.deficit)) + statLine('Target', format(t.calories)) +
+      (t.calories > t.maintenance - t.deficit ? '<small>Lower limit applied.</small>' : '') +
+      '<p class="sub">WHOOP includes rest and activity. We average available readings from the previous 14 days, excluding today. With fewer than three readings we use your profile. Workouts are counted once.</p>' +
+      btn('profile', 'Edit targets', 'secondary wide'));
+  },
   logDay(step) {
     const next = add(logDay || today(), +step);
     if (next > today()) return;
@@ -199,4 +193,165 @@ Object.assign(actions, {
     planResult = null;
     return change({ kind: 'profile', value });
   }
+});
+
+// The strategy and each week have separate server-backed conversations.
+const weekLabel = day => dateName(day) + ' – ' + dateName(add(day, 6));
+function habitRows(a) {
+  if (!a) return '';
+  if (a.tracking) return '<p class="mint">Tracking only · no daily targets</p>';
+  const values = [
+    ['Daily deficit', a.deficit, ' kcal'], ['Protein', a.protein, ' g/day'],
+    ['Caffeine', a.caffeine, ' mg/day'], ['Added sugar', a.addedSugar, ' g/day'],
+    ['Standard drinks', a.drinks_week, ' /week']
+  ];
+  return '<div class="habit-rows">' + values.map(([label, value, suffix]) =>
+    statLine(label, value == null ? 'Track' : format(value) + suffix)).join('') + '</div>';
+}
+function coachPreview(a) {
+  if (!a) return '';
+  return '<div class="coach-copy"><h3>' + esc(a.title) + '</h3>' +
+    (a.win ? '<p class="mint">' + esc(a.win) + '</p>' : '') +
+    '<p>' + esc(a.focus) + '</p>' + habitRows(a) +
+    '<p class="rules">' + esc(a.rules) + '</p>' +
+    (a.tip ? '<p class="coach-tip">' + esc(a.tip) + '</p>' : '') + '</div>';
+}
+function planScreen() {
+  const c = fuel.coaching;
+  const header = '<div class="page-title"><h1>Plan</h1>' + btn('coach', icon('target', 18) + 'My Plan', 'pill', 'master') + '</div>';
+  if (!c) return header + empty('Connect to load your plan', 'Your saved meals are still available.');
+  const {week, cards, evidence} = c;
+  const card = cards[week] || {}, a = card.draft || card.approved;
+  const status = card.draft ? 'Review proposal' : card.approved ? 'View plan & chat' : 'Start check-in';
+  const baseline = evidence.baseline, prior = Object.keys(cards).filter(k => k < week && /^\d{4}-\d\d-\d\d$/.test(k)).sort().reverse();
+  const result = '<div class="week-card card">' +
+    btn('coach', '<small>THIS WEEK &nbsp; · &nbsp; ' + weekLabel(week) + '</small><strong>' +
+      esc(a?.title || (cards.master?.approved ? 'Your weekly check-in' : 'Start where you are')) + '</strong><span>' +
+      status + icon('right', 17) + '</span>', 'report', week) +
+    '<div class="pad">' + (a ? '<div class="eyebrow">' + (card.draft ? 'Proposed · awaiting approval' : 'Approved') +
+      '</div><p>' + esc(a.focus) + '</p>' + habitRows(a) :
+      '<p>' + (cards.master?.approved ? 'Review your last week and choose a small next step.' :
+        'Choose your pace in My Plan. Your Sunday check-in will use that strategy and your recent log.') + '</p>' +
+      btn('coach', cards.master?.approved ? 'Open this week' : 'Build my strategy', 'secondary wide', cards.master?.approved ? week : 'master')) +
+    '</div></div>';
+  const w = evidence.weightFirst7, last = evidence.weightLast7;
+  const sampleDays = baseline.complete || baseline.logged;
+  return header + '<div class="columns"><div>' + result +
+    c.inbox.map(x => btn('opieReview', icon('sparkle') + '<span>From Opie<small>' + esc(x.text) + '</small></span>' + icon('right'), 'card suggestion wide', x.id)).join('') +
+    '</div><div>' + section('Your baseline', '<small>Prior 7 days</small>') +
+    '<div class="card pad">' + (baseline.logged ?
+      '<div class="metrics">' + metric('Calories', format(baseline.cal, 0), 'kcal/day') + metric('Protein', format(baseline.protein) + ' g', 'per day') +
+      metric('Weekly drinks', format(baseline.standardDrinks), 'std. drinks') + '</div>' +
+      '<p class="sub">Daily averages use ' + (baseline.complete ? baseline.complete + ' complete' : baseline.logged + ' logged') +
+      (sampleDays === 1 ? ' day.' : ' days.') + ' Drinks include all logged days.</p>' +
+      statLine('Caffeine', format(baseline.caffeine) + ' mg/day') +
+      statLine('Added sugar', baseline.addedSugar == null ? 'Unknown' : format(baseline.addedSugar) + ' g/day') :
+      '<p>Log a day to establish a starting point. Mark complete days in Log for better comparisons.</p>') +
+    '</div>' + section('Weight trend', btn('weight', 'Weigh in ' + icon('plus', 16), 'link')) +
+    '<div class="card pad">' + (w != null && last != null ? statLine('First vs. last week', (last > w ? '+' : '') + format(last - w) + ' lb') :
+      '<p class="sub">Add weigh-ins in the first and last seven days of a 28-day window to see the trend.</p>') +
+    (fuel.targets?.weight ? statLine('Latest', format(fuel.targets.weight.lb) + ' lb') : '') + '</div>' +
+    (prior.length ? section('Earlier weeks') + prior.map(k => btn('coach', '<span><b>' + weekLabel(k) +
+      '</b><small>' + esc(cards[k].approved?.title || cards[k].draft?.title || 'Conversation') + '</small></span>' +
+      icon('right'), 'card suggestion wide', k)).join('') : '') +
+    btn('opieHelp', 'Using Fuel with Opie ' + icon('right', 16), 'link wide') +
+    btn('profile', 'Profile & base targets ' + icon('right', 16), 'link wide') + '</div></div>';
+}
+
+let coaching = false;
+function coachSheet(id, inbox) {
+  const c = fuel.coaching;
+  if (!c) return notice('Connect to refresh your plan.');
+  const master = id === 'master', current = master || id === c.week;
+  const card = c.cards[id] || {}, draftPlan = card.draft, approved = card.approved;
+  const history = conversation(card.chat || []);
+  const proposal = draftPlan ? '<div class="card pad proposal"><div class="eyebrow">' +
+    (current ? 'Proposed changes' : 'Unapproved draft') + '</div>' + coachPreview(draftPlan) +
+    (current ? '<p class="sub">' + (master ? 'Guides future check-ins. Weekly targets still need approval.' :
+      draftPlan.temporary ? 'Only through ' + dateName(add(id, 6)) + '. Previous goals resume Sunday.' : 'These goals carry forward until you approve a change.') + '</p>' +
+    (master ? '<label class="auto-week"><input id="autoWeek" type="checkbox" ' + (approved?.automatic === false ? '' : 'checked') +
+      '> Draft my Sunday check-in automatically</label>' : '') +
+    btn('coachApprove', master ? 'Approve strategy' : 'Approve this week', 'primary wide', id) +
+    btn('coachDiscard', 'Discard proposal', 'link wide', id) : '') + '</div>' : '';
+  openSheet('coach', master ? 'My Plan' : weekLabel(id),
+    (approved ? (draftPlan ? '<details><summary>Current plan</summary>' : '<small class="mint">Approved</small>') +
+      coachPreview(approved) + (draftPlan ? '</details>' : '') : '') +
+    (!approved && !draftPlan ? '<p>' + (master ?
+      'Set a direction for each habit. Tell Fuel what to prioritize, how quickly to move, and when to pause.' :
+      'Look back at your week, then decide what feels manageable. Only approved changes affect Log.') + '</p>' : '') +
+    (approved && master && !draftPlan ? '<small>Sunday drafts ' + (approved.automatic ? 'on' : 'off') + '</small>' + btn('coach', 'This week’s check-in ' + icon('right'), 'secondary wide', c.week) : '') +
+    (card.evidence?.logged ? '<details class="plan-evidence"><summary>What Fuel used</summary>' +
+      '<small>' + dateName(card.evidence.start) + ' – ' + dateName(card.evidence.end) + ' · ' + card.evidence.complete + ' complete / ' + card.evidence.logged + ' logged days</small>' +
+      statLine('Calories / day', format(card.evidence.cal, 0)) +
+      statLine('Protein / day', format(card.evidence.protein) + ' g') +
+      statLine('Caffeine / day', format(card.evidence.caffeine) + ' mg') +
+      statLine('Added sugar / day', format(card.evidence.addedSugar) + ' g') +
+      statLine('Standard drinks logged', format(card.evidence.standardDrinks)) +
+      '<small>Averages use complete days if available. Unknown sugar values are excluded.</small></details>' : '') +
+    (history ? '<div class="coach-chat">' + history + '</div>' : '') + proposal +
+    (current ? '<label for="coachText">' + (master ? 'Discuss your strategy' : 'Talk about this week') + '</label>' +
+      '<textarea id="coachText" maxlength="1200" rows="3" placeholder="' +
+      (master ? 'Ease up on caffeine changes. Keep alcohol steady for two weeks…' : 'I’m traveling. Just track this week…') + '">' + esc(inbox?.text) + '</textarea>' +
+      btn('coachSend', icon('sparkle', 17) + (approved || draftPlan ? 'Send' : master ? 'Draft my strategy' : 'Draft this week'), 'primary wide', id) +
+      (approved || draftPlan ? btn('coachDraft', 'Request a fresh proposal', 'link wide', id) : '') +
+      '<small>Fuel shares your recent nutrition summaries, weight trend, targets and this conversation with Claude. Suggestions are estimates.</small>' : ''));
+  sheet.dataset.revision = card.revision || '';
+  sheet.dataset.coach = id;
+  sheet.dataset.inbox = inbox?.id || '';
+  if ((history && !approved && !draftPlan) || inbox) sheet.scrollTop = sheet.scrollHeight;
+  else if (draftPlan) sheet.querySelector('.proposal').scrollIntoView({block: 'start'});
+}
+async function coachRequest(id, op) {
+  if (coaching || changing || sendingId) return notice('Finish syncing first.');
+  const input = $('#coachText'), text = input.value.trim(), revision = sheet.dataset.revision;
+  const thread = fuel.coaching.cards[id] || {};
+  if (op === 'chat' && !thread.approved && !thread.draft) op = 'draft';
+  if (op === 'chat' && !text) return notice('Enter a message first.');
+  const owner = key;
+  coaching = true;
+  const request = { id, revision, op, automatic: !!$('#autoWeek')?.checked };
+  if (op === 'chat' || op === 'draft') {
+    request.text = text;
+    if (text) request.inbox = sheet.dataset.inbox;
+  }
+  input.disabled = true;
+  notice(op === 'chat' || op === 'draft' ? 'Reviewing your log…' : 'Saving…');
+  try {
+    const result = await api('fuelCoach', request);
+    if (key !== owner) return;
+    // Merge plan fields without replacing meals synced during a longer AI call.
+    fuel.coaching = result.fuel.coaching;
+    if (op === 'approve') {
+      planResult = null;
+      fuel.profile = result.fuel.profile;
+      fuel.targets = result.fuel.targets;
+      fuel.left = result.fuel.left;
+    }
+    if (!sendingId && !changing) generation++;
+    cache({fuel});
+    render();
+    if (panel === 'coach' && $('#coachText') === input) {
+      coachSheet(id);
+      if (op === 'chat' && !fuel.coaching.cards[id]?.draft) sheet.scrollTop = sheet.scrollHeight;
+    }
+  } finally { coaching = false; input.disabled = false; }
+}
+Object.assign(actions, {
+  coach: id => coachSheet(id),
+  opieHelp() {
+    openSheet('opieHelp', 'Using Fuel with Opie',
+      '<p>In ChatGPT with Google Drive connected, ask Opie to review your Fuel Log in the BC Dads WAG spreadsheet.</p>' +
+      '<p class="coach-tip">Compare my last two weeks of protein with my approved goals.</p>' +
+      '<p>For changes, ask Opie to send a proposal to Fuel using the ' +
+      '<a class="link" href="https://github.com/pmomnieaiassistant-source/BC-Dads-WAG/blob/main/docs/FUEL-OPIE.md" target="_blank" rel="noopener noreferrer">Opie guide</a>. Reopen Plan to review it. Only you approve new targets here.</p>' +
+      '<small>This uses existing spreadsheet permissions. Fuel does not send your data to a new service when you open this page.</small>');
+  },
+  opieReview(id) {
+    const note = fuel.coaching.inbox.find(x => x.id === id);
+    if (note) coachSheet(note.scope, note);
+  },
+  coachSend: id => coachRequest(id, 'chat'),
+  coachDraft: id => coachRequest(id, 'draft'),
+  coachApprove: id => coachRequest(id, 'approve'),
+  coachDiscard: id => coachRequest(id, 'discard')
 });

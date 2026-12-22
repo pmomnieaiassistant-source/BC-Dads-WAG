@@ -106,11 +106,13 @@ function accept(next) {
       Object.assign(e, { thumb: old.thumb, photo2: old.photo2, extra: old.extra, loaded: old.loaded });
     }
   });
+  if (fuel?.stats?.today !== next.stats.today || fuel?.entries?.length !== next.entries.length) planResult = null;
+  if (logDay === fuel?.stats?.today) logDay = '';
   fuel = next;
   localStorage.setItem('fuel_key', key);
   cache({ fuel });
 }
-async function refresh() {
+async function refresh(skipInsights = false) {
   if (!key || changing || sendingId) return;
   if (!navigator.onLine && fuel) return;
   const current = ++generation;
@@ -120,7 +122,7 @@ async function refresh() {
     accept(result.fuel);
     render();
     drain();
-    if (view === 'insights') loadInsights();
+    if (!skipInsights && view === 'insights') loadInsights();
   } catch (err) {
     if (current !== generation) return;
     if (fuel) toast('Showing your saved journal. ' + err.message, true);
@@ -134,7 +136,8 @@ function signOut(message = '', erase = true) {
   if (erase) cache({ fuel: null, insights: null, queue: null, draft: null, askHistory: null });
   localStorage.removeItem('fuel_key');
   key = '';
-  fuel = insights = null;
+  fuel = insights = planResult = null;
+  logDay = planDraft = '';
   queue = []; askHistory = []; draft = {}; reply = {};
   view = 'capture'; search = ''; selected = null; calendarMonth = null;
   closeSheet();

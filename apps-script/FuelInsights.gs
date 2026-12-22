@@ -17,6 +17,10 @@ function fuelNutrition_(rows) {
     d.cal += num_(row.calories, 0);
     fuelItems_(row).forEach(function(it) {
       var cal = +it.calories || 0, extra = Math.min(cal, +it.extras || 0);
+      if (it.sugar_g == null) d.sugarPartial = true;
+      else d.sugar = round2_((d.sugar || 0) + Number(it.sugar_g));
+      if (it.added_sugar_g == null) d.addedSugarPartial = true;
+      else d.addedSugar = round2_((d.addedSugar || 0) + Number(it.added_sugar_g));
       d.protein += +it.protein_g || 0;
       d.carbs += +it.carbs_g || 0;
       d.fat += +it.fat_g || 0;
@@ -95,6 +99,12 @@ function fuelWeekly_(days, end) {
       ', ' + round2_(Math.abs(weight - prior)) + ' lb ' + (weight > prior ? 'above' : 'below') + ' last week';
     sentences.push('Your average weight was ' + weight + ' lb' + change + '.');
   }
+  ['sugar','addedSugar'].forEach(function(field) {
+    var known = food.filter(function(d) { return days[d][field] != null && !days[d][field + 'Partial']; });
+    if (known.length) sentences.push((field === 'sugar' ? 'Total sugar' : 'Added sugar') + ' averaged ' +
+      fuelMean_(known.map(function(d) { return days[d][field]; })) + ' g on ' + known.length +
+      (known.length === 1 ? ' day' : ' days') + ' with values for every logged item.');
+  });
   if (sum('drinks')) sentences.push('You logged ' + sum('drinks') + ' alcoholic drinks, about ' + sum('alcoholCal') + ' calories.');
   if (late.length) {
     var overlap = late.filter(function(d) { return days[d].alcohol > 0; }).length;
@@ -119,14 +129,14 @@ function fuelInsights_(me, tz, rows) {
   var notes = fuelNotes_(me);
   var days = fuelDayData_(me, notes, rows || fuelRows_(me), tz);
   var today = fuelDay_(new Date(), tz);
-  var sunday = addDays_(today, -new Date(today).getUTCDay());
+  var saturday = addDays_(fuelWeekStart_(today), -1);
   var ends = {};
   Object.keys(days).forEach(function(d) {
-    if (days[d].cal != null || days[d].weight) ends[addDays_(d, (7 - new Date(d).getUTCDay()) % 7)] = true;
+    if (days[d].cal != null || days[d].weight) ends[addDays_(d, 6 - new Date(d).getUTCDay())] = true;
   });
   // Recompute on read so backdated meals, new measurements and corrections
   // also update past reports, including weeks missed by the hourly trigger.
-  var reports = Object.keys(ends).filter(function(end) { return end <= sunday; }).sort().reverse().map(function(end) {
+  var reports = Object.keys(ends).filter(function(end) { return end <= saturday; }).sort().reverse().map(function(end) {
     var fresh = fuelWeekly_(days, end);
     return JSON.stringify(notes.report[end]) === JSON.stringify(fresh) ? notes.report[end] : fresh;
   }).filter(Boolean);
@@ -144,12 +154,25 @@ function fuelHourly_() {
       var status = fuelWhoopState_(me);
       if (status.enabled) fuelSyncHealth_(me, tz, true);
     } catch (err) { Logger.log('Fuel health sync will retry next hour.'); }
+    // One draft per week, only after the member opts in by approving a strategy.
+    try {
+      var n = fuelNotes_(me), week = fuelWeekStart_(today);
+      if (n.coach.master && n.coach.master.approved && n.coach.master.approved.automatic &&
+          !n.coach[week] && Date.now() - started < 40000) {
+        var props = PropertiesService.getScriptProperties(), marker = 'fuel_week_attempt_' + me.pid;
+        if (props.getProperty(marker) !== week) {
+          props.setProperty(marker, week);
+          fuelCoach_(me, { id: week, op: 'draft', revision: '' }, settings, tz);
+        }
+      }
+    } catch (err) { Logger.log('Weekly draft available on demand.'); }
     if (!sunday) return;
     try {
       var notes = fuelNotes_(me);
-      var report = fuelWeekly_(fuelDayData_(me, notes, fuelRows_(me), tz), today);
-      if (report && JSON.stringify(report) !== JSON.stringify(notes.report[today])) {
-        fuelLocked_(function() { fuelPut_(me, 'report', today, report); });
+      var end = addDays_(today, -1);
+      var report = fuelWeekly_(fuelDayData_(me, notes, fuelRows_(me), tz), end);
+      if (report && JSON.stringify(report) !== JSON.stringify(notes.report[end])) {
+        fuelLocked_(function() { fuelPut_(me, 'report', end, report); });
       }
     } catch (err) { Logger.log('Fuel weekly summary will be refreshed in the app.'); }
   });

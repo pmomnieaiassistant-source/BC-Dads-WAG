@@ -329,3 +329,43 @@ header .brand { padding: 0; background: none; border: 0; color: inherit; min-hei
 .split { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px }
 .split span { display: grid; gap: 4px }
 input[type=range] { width: 100%; accent-color: var(--gold) }
+/* Coaching and the daily log */
+.cal-ring { width: 100%; display: block; min-width: 0 }
+.cal-ring .ring { width: 100%; color: var(--gold) }
+.runway { padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 14px }
+.runway .link { font-size: 12px }
+.week-card { overflow: hidden }
+.week-card .report { border: 0; border-radius: 0; width: 100%; min-height: 148px }
+.week-card .report strong { max-width: 75%; text-wrap: balance }
+.week-card p, .coach-copy p { margin: 9px 0; line-height: 1.5 }
+.coach-copy { padding: 12px 0; overflow-wrap: anywhere }
+.coach-copy .rules, .coach-chat .bubble { white-space: pre-line }
+.coach-copy .rules { color: #bdd1ce; font-size: 14px }
+.coach-tip { border-left: 3px solid var(--gold); padding: 4px 12px; font-size: 15px }
+.habit-rows { padding: 6px 0; margin: 12px 0; border-block: 1px solid var(--line) }
+.habit-rows .summary-line { margin: 0; padding: 7px 0; font-size: 14px }
+.habit-rows b { color: var(--mint) }
+.proposal { scroll-margin-top: 76px; margin-top: 14px }
+.auto-week { display: flex; align-items: center; gap: 10px }
+.auto-week input { width: 20px; height: 20px; accent-color: var(--mint) }
+.coach-chat { display: flex; flex-direction: column; align-items: start; gap: 6px; margin: 15px 0 }
+.coach-chat .mine { align-self: end }
+#coachText + button { margin-bottom: 12px }
+#sheet:has(#coachText) #dialogStatus { background: var(--card2) }
+@media (max-width: 365px) {
+ .today-stats { padding: 0; gap: 5px }
+ .today-stats .metric strong { font-size: 14px }
+ .runway { flex-wrap: wrap; gap: 2px }
+}
+.daily, .report { width: 100%; max-width: 100% }
+.daily { min-height: 192px; aspect-ratio: auto }
+.daily .link { font-size: 13px; text-shadow: 0 1px 3px #001111 }
+.week-card .report { aspect-ratio: auto; overflow-wrap: anywhere }
+.ring > svg { height: auto; aspect-ratio: 1 }
+.eyebrow { text-transform: uppercase; font-weight: 650; font-size: 11px; letter-spacing: .1em; color: #bad0ca }
+@media (max-width: 365px) {
+  .daily .link { font-size: 12px }
+  .daily .macros { flex-wrap: wrap }
+}
+.plan-evidence { font-size: 14px; padding: 10px 0; margin-top: 10px }
+.plan-evidence summary { color: var(--gold); cursor: pointer; padding: 8px 0 }

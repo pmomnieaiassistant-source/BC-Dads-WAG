@@ -29,9 +29,12 @@ function fuelApi_(me, action, req) {
       fuelSyncHealth_(me, tz, false);
       return { ok: true, insights: fuelInsights_(me, tz) };
     case 'fuelAsk': return fuelAsk_(me, req, settings, tz);
+    case 'fuelCoach':
+      var response = fuelCoach_(me, req, settings, tz);
+      break;
     case 'fuelPlan': return fuelPlan_(me, req, settings, tz);
     case 'fuelLog':
-      var response = fuelLog_(me, req, settings, tz);
+      response = fuelLog_(me, req, settings, tz);
       break;
     case 'fuelRepeat':
     case 'fuelChange':
@@ -42,7 +45,7 @@ function fuelApi_(me, action, req) {
   }
   response.fuel = fuelState_(me, tz);
   // After a meal, the reply ends with what is left for today.
-  var logged = action !== 'fuelChange' && action !== 'fuelDelete' &&
+  var logged = action !== 'fuelCoach' && action !== 'fuelChange' && action !== 'fuelDelete' &&
     response.fuel.entries.find(function(e) { return e.id === response.entry; });
   if (logged && logged.day === response.fuel.stats.today && response.fuel.left) {
     response.message = str_(response.message).replace(/\s*$/, '') + ' ' + fuelTally_(response.fuel.left);
@@ -178,10 +181,10 @@ function fuelJournal_(me) {
 }
 
 function fuelNotes_(me) {
-  var notes = { weight: {}, complete: {}, trial: {}, report: {}, profile: {} };
+  var notes = { weight: {}, complete: {}, trial: {}, report: {}, profile: {}, coach: {}, opie: {} };
   fuelJournal_(me).forEach(function(r) {
     var data = fuelJson_(r.data, null);
-    if (data && notes[r.kind]) notes[r.kind][r.id] = data;
+    if (data && Object.prototype.hasOwnProperty.call(notes, r.kind) && !Object.prototype.hasOwnProperty.call(Object.prototype, r.id)) notes[r.kind][r.id] = data;
   });
   return notes;
 }
@@ -201,18 +204,18 @@ function fuelState_(me, tz) {
   var days = fuelNutrition_(rows);
   // Preserve the summary fields for installed copies of the original client.
   var recent = Object.keys(days).filter(function(day) { return day >= addDays_(today, -6); });
-  var monday = addDays_(today, -((new Date(today).getUTCDay() + 6) % 7));
+  var sunday = fuelWeekStart_(today);
   function sum(keys, field) {
     return round2_(keys.reduce(function(total, d) { return total + (days[d][field] || 0); }, 0));
   }
   var stats = { today: today, calToday: (days[today] || {}).cal || 0, coffeeToday: (days[today] || {}).coffee || 0,
     calAvg7: Math.round(sum(recent, 'cal') / (recent.length || 1)), coffeeAvg7: round2_(sum(recent, 'coffee') / (recent.length || 1)),
-    drinks7: sum(recent, 'alcohol'), drinksWeek: sum(recent.filter(function(d) { return d >= monday; }), 'alcohol'),
+    drinks7: sum(recent, 'alcohol'), drinksWeek: sum(recent.filter(function(d) { return d >= sunday; }), 'alcohol'),
     late30: sum(Object.keys(days).filter(function(d) { return d >= addDays_(today, -29); }), 'late') };
   var targets = fuelTargetsFor_(me, notes, days, today);
   return { entries: rows.map(fuelPublic_), stats: stats, days: days, zone: tz, name: me.name,
     weight: notes.weight, complete: notes.complete, trials: notes.trial, version: 2,
-    profile: fuelProfile_(notes), targets: targets, left: fuelRemaining_(targets, days[today]) };
+    coaching: fuelCoachingState_(notes, days, today), profile: fuelProfile_(notes, today), targets: targets, left: fuelRemaining_(targets, days[today]) };
 }
 
 function fuelFind_(rows, id) {
@@ -260,8 +263,8 @@ function fuelOne_(item) {
   if (count <= 1) return one;
   one.quantity = round2_(item.quantity / count);
   one.servings = 1;
-  ['calories', 'protein_g', 'carbs_g', 'fat_g', 'alcohol_drinks', 'caffeine_mg', 'extras'].forEach(function(k) {
-    one[k] = round2_((item[k] || 0) / count);
+  ['calories', 'protein_g', 'carbs_g', 'fat_g', 'alcohol_drinks', 'caffeine_mg', 'extras', 'sugar_g', 'added_sugar_g'].forEach(function(k) {
+    if (item[k] != null) one[k] = round2_(item[k] / count);
   });
   one.calories = Math.round(one.calories);
   return one;
@@ -271,7 +274,9 @@ function fuelChange_(me, action, req, tz) {
   var kind = str_(req.kind), day = str_(req.day);
   if (action === 'fuelChange' && kind === 'profile') {
     if (!req.value || typeof req.value !== 'object') throw new Error('Nothing to save.');
-    fuelPut_(me, 'profile', 'me', fuelCleanProfile_(req.value, fuelProfile_(fuelNotes_(me))));
+    var profile = fuelCleanProfile_(req.value, fuelProfile_(fuelNotes_(me), fuelDay_(new Date(), tz)));
+    if ('deficit' in req.value || 'drinks_week' in req.value) profile.manualAt = nowIso_();
+    fuelPut_(me, 'profile', 'me', profile);
     return { ok: true, message: 'Saved' };
   }
   if (action === 'fuelChange' && ['weight', 'complete', 'trial'].indexOf(kind) >= 0) {
