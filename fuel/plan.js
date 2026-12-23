@@ -1,34 +1,75 @@
 'use strict';
 
-// Log (rings + a day's meals), Plan (what's left today) and the profile sheet.
+// Daily log, weekly coaching and target settings.
 let logDay = '', planResult = null, planning = false, planDraft = '';
 
-function ring(label, value, target, unit, color) {
-  const pct = target > 0 ? value / target : 0;
-  const over = label !== 'Protein' && pct > 1.05;
-  const length = 2 * Math.PI * 34;
-  const dash = Math.min(1, pct) * length;
-  return '<div class="ring"><svg viewBox="0 0 80 80" aria-hidden="true"><circle cx="40" cy="40" r="34" class="track"/>' +
-    '<circle cx="40" cy="40" r="34" class="fill" stroke="' + (over ? 'var(--rose)' : color) + '" stroke-dasharray="' +
-    dash.toFixed(1) + ' ' + length.toFixed(1) + '"/></svg><div class="ring-copy"><b>' + format(value, 0) + '</b><small>/ ' +
-    format(target, 0) + unit + '</small></div><span>' + label + '</span></div>';
+// Only today's active plan has a known target. Match Plan's baseline rule
+// for tracking and history without using later days or filling gaps with zero.
+function logBenchmark(day) {
+  if (day === today() && hasTargets() && !fuel.targets.tracking) {
+    return { ...fuel.targets, planned: true };
+  }
+  const logged = Array.from({ length: 7 }, (_, i) => add(day, -i - 1))
+    .filter(date => fuel.days[date]?.cal != null);
+  const finished = logged.filter(date => fuel.complete?.[date]);
+  const dates = finished.length ? finished : logged;
+  const values = dates.map(date => fuel.days[date]);
+  const avg = field => Math.round(average(values, field) || 0);
+  return { dates, complete: !!finished.length, calories: avg('cal'),
+    protein: avg('protein'), carbs: avg('carbs'), fat: avg('fat') };
+}
+function ring(label, grams, reference, color) {
+  const value = Math.max(0, Math.round(grams || 0));
+  const pct = reference > 0 ? Math.min(100, value * 100 / reference) : 0;
+  const caption = reference > 0 ? ' / ' + format(reference, 0) + ' g' : 'grams';
+  return '<div class="ring"><div class="dial"><svg viewBox="0 0 80 80" aria-hidden="true">' +
+    '<circle cx="40" cy="40" r="34" class="track"/>' +
+    (pct ? '<circle cx="40" cy="40" r="34" pathLength="100" stroke="' + color +
+      '" stroke-dasharray="' + pct.toFixed(2) + ' 100"/>' : '') + '</svg>' +
+    '<div class="ring-copy"><b>' + format(value, 0) + '</b><small>' + caption +
+    '</small></div></div><span>' + label + '</span></div>';
 }
 function hasTargets() { return !!fuel?.targets?.calories; }
-function setupCard() {
-  const missing = fuel?.targets?.missing || [];
-  return btn('profile', icon('target', 24) + '<span><b>Set your targets</b><small>' +
-    (missing.length ? 'Add your ' + missing.join(', ') : 'Open your profile') + ' to see what’s left each day.</small></span>' +
-    icon('right'), 'card suggestion');
+function calorieMeter(consumed, ref, day) {
+  const kcal = Math.max(0, Math.round(consumed || 0));
+  const goal = ref.calories;
+  const number = '<b>' + format(kcal) + '</b>';
+  if (!goal) {
+    const setup = day === today() && !fuel.targets?.tracking;
+    return '<div class="spread energy-total"><span>' + number + ' kcal</span>' +
+      (setup ? btn('profile', 'Set targets ' + icon('right', 14), 'link') : '') + '</div>' +
+      '<small>No previous intake to compare in the prior seven days.</small>';
+  }
+  const gap = goal - kcal;
+  const pct = Math.round(100 * kcal / goal);
+  const status = gap === 0 ? (ref.planned ? 'Target reached' : 'At average') :
+    format(Math.abs(gap)) + ' kcal ' + (ref.planned ? (gap > 0 ? 'left' : 'over') : (gap > 0 ? 'below' : 'above'));
+  const label = ref.planned ? 'Daily target' : ref.dates.length === 1 ? dateName(ref.dates[0]) + ' intake' : 'Prior average';
+  const scale = Math.max(kcal, goal);
+  return btn('breakdown',
+    '<span class="spread"><span class="energy-total">' + number + ' / ' + format(goal) + ' kcal</span>' +
+      '<strong>' + format(pct) + '%</strong></span>' +
+    '<span class="energy-bar" aria-hidden="true"><span style="width:' + 100 * Math.min(goal, kcal) / scale + '%"></span>' +
+      (gap < 0 ? '<i style="width:' + -100 * gap / scale + '%"></i>' : '') + '</span>' +
+    '<span class="spread"><span>' + status + '</span><span class="energy-source">' + label + icon('right', 14) + '</span></span>',
+    'energy-meter', day);
 }
 function ringsCard(day) {
-  if (day !== today() || fuel.targets?.tracking) {
-    return dayCard(fuel.days[day] || {}, day === today() ? 'Tracking only' : 'Logged intake');
-  }
-  if (!hasTargets()) return setupCard();
-  const d = fuel.days[day] || {}, t = fuel.targets;
-  return '<div class="card rings" id="dayRings">' + btn('breakdown', ring('Calories', d.cal || 0, t.calories, '', 'var(--gold)'), 'cal-ring', '', 'aria-label="How calories are calculated"') +
-    ring('Protein', d.protein || 0, t.protein, 'g', 'var(--rose)') + ring('Carbs', d.carbs || 0, t.carbs, 'g', '#f4d35e') +
-    ring('Fat', d.fat || 0, t.fat, 'g', 'var(--mint)') + '</div>';
+  const d = fuel.days[day] || {}, ref = logBenchmark(day);
+  return '<div class="card log-summary" id="dayRings">' + calorieMeter(d.cal, ref, day) +
+    '<div class="rings">' + ring('Protein', d.protein, ref.protein, 'var(--rose)') +
+    ring('Carbs', d.carbs, ref.carbs, '#f4d35e') + ring('Fat', d.fat, ref.fat, 'var(--mint)') +
+    '</div></div>';
+}
+function showAverage(ref) {
+  const n = ref.dates.length;
+  openSheet('breakdown', 'Your benchmark',
+    '<p>Fuel compares calories and macros with ' + n + (ref.complete ? ' complete' : ' logged') +
+    (n === 1 ? ' day' : ' days') + ' from the prior seven days.' +
+    (ref.complete ? ' Only days marked complete count.' : ' These averages may include partial days.') + '</p>' +
+    statLine('Calories', format(ref.calories) + ' kcal') + statLine('Protein', format(ref.protein) + ' g') +
+    statLine('Carbs', format(ref.carbs) + ' g') + statLine('Fat', format(ref.fat) + ' g') +
+    section('Days included') + ref.dates.map(date => statLine(fullDate(date), format(fuel.days[date].cal, 0) + ' kcal')).join(''));
 }
 function weekDrinks(day) {
   const sunday = add(day, -dateOf(day).getUTCDay());
@@ -59,8 +100,6 @@ function logScreen() {
     '<div class="day-switch">' + tool('logDay', 'left', 'Previous day', '-1') + '<strong>' + dayName(logDay) + '</strong>' +
     btn('logDay', icon('right'), 'tool', '1', 'aria-label="Next day" ' + (logDay >= now ? 'disabled' : '')) + '</div>' +
     ringsCard(logDay) +
-    (logDay === now && fuel.left ? '<div class="spread runway"><b>' + format(Math.abs(fuel.left.calories)) +
-      (fuel.left.calories < 0 ? ' kcal over' : ' kcal left') + '</b>' + btn('breakdown', 'How it’s calculated ' + icon('right', 14), 'link') + '</div>' : '') +
     chips(logDay) +
     section('Meals', '<b class="sub">' + format(fuel.days[logDay]?.cal || 0) + ' kcal</b>') + timeline(list) +
     (list.length ? checkout(logDay) : '') +
@@ -156,7 +195,9 @@ document.addEventListener('input', e => { if (e.target.id === 'planText') planDr
 
 Object.assign(actions, {
   profile: openProfile, ideas: openIdeas,
-  breakdown() {
+  breakdown(day) {
+    const ref = logBenchmark(day || today());
+    if (!ref.planned) return showAverage(ref);
     const t = fuel.targets;
     openSheet('breakdown', 'Today’s calories',
       '<div class="report"><small>Daily target</small><strong>' + format(t.calories) + ' kcal</strong><span>Estimated, updated daily</span></div>' +

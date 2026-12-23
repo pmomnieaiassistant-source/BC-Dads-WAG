@@ -307,15 +307,26 @@ header .brand { padding: 0; background: none; border: 0; color: inherit; min-hei
 .back { margin: -4px 0 4px -4px }
 .day-switch { display: flex; align-items: center; justify-content: space-between; margin: 0 0 12px }
 .day-switch strong { font-size: 17px }
-.rings { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; padding: 16px 10px 14px; touch-action: pan-y }
-.ring { position: relative; display: grid; justify-items: center; gap: 6px; font-size: 13px; color: var(--sub) }
-.ring svg { width: 100%; max-width: 86px; transform: rotate(-90deg) }
-.ring circle { fill: none; stroke-width: 7; stroke-linecap: round }
-.ring .track { stroke: #213839; }
-.ring .fill { transition: stroke-dasharray .4s ease }
-.ring-copy { position: absolute; top: 0; width: 100%; max-width: 86px; aspect-ratio: 1; display: grid; place-content: center; text-align: center; line-height: 1.1 }
-.ring-copy b { color: var(--white); font-size: clamp(14px, 4vw, 17px) }
-.ring-copy small { font-size: 11px }
+.log-summary { padding: 15px clamp(12px, 4vw, 22px) 16px; touch-action: pan-y; font-variant-numeric: tabular-nums }
+.energy-meter { display: grid; gap: 9px; width: 100%; justify-content: stretch; font-size: 13px; font-weight: 500 }
+.energy-meter .spread { flex-wrap: wrap; gap: 3px 8px }
+.energy-total { font-size: 15px; color: var(--sub); font-weight: 450 }
+.energy-total b { font-size: clamp(27px, 8.5vw, 36px); letter-spacing: -.045em; line-height: 1.1; color: var(--white) }
+.energy-meter strong { font-size: 19px; letter-spacing: -.035em; color: var(--gold) }
+.energy-source { display: inline-flex; align-items: center; gap: 2px; color: var(--gold) }
+.energy-bar { display: flex; background: #283f40; height: 11px; border-radius: 12px; overflow: hidden }
+.energy-bar span { background: linear-gradient(90deg,#f68a48,#ffc677); border-radius: inherit }
+.energy-bar span:has(+ i) { border-radius: 0 }
+.energy-bar i { background: var(--rose); border-left: 2px solid var(--card) }
+.rings { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; padding-top: 15px; margin-top: 13px; border-top: 1px solid var(--line) }
+.ring { display: grid; justify-items: center; gap: 5px; font-size: 14px; font-weight: 550 }
+.dial { position: relative; width: 100%; max-width: 103px; aspect-ratio: 1 }
+.dial svg { width: 100%; height: 100%; transform: rotate(-90deg) }
+.dial circle { fill: none; stroke-width: 6.5; stroke-linecap: round }
+.dial .track { stroke: #263e3f }
+.ring-copy { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; line-height: 1.18 }
+.ring-copy b { color: var(--white); font-size: clamp(16px, 5.3vw, 23px); letter-spacing: -.035em }
+.ring-copy small { font-size: clamp(10px, 3vw, 13px) }
 .plan-left .calories { margin-bottom: 8px }
 .left-line { display: flex; justify-content: space-between; padding: 9px 0; border-top: 1px solid var(--line) }
 .checkin, .plan-left + .card { margin-top: 16px }
@@ -330,10 +341,6 @@ header .brand { padding: 0; background: none; border: 0; color: inherit; min-hei
 .split span { display: grid; gap: 4px }
 input[type=range] { width: 100%; accent-color: var(--gold) }
 /* Coaching and the daily log */
-.cal-ring { width: 100%; display: block; min-width: 0 }
-.cal-ring .ring { width: 100%; color: var(--gold) }
-.runway { padding: 6px 4px; border-bottom: 1px solid var(--line); font-size: 14px }
-.runway .link { font-size: 12px }
 .week-card { overflow: hidden }
 .week-card .report { border: 0; border-radius: 0; width: 100%; min-height: 148px }
 .week-card .report strong { max-width: 75%; text-wrap: balance }
@@ -355,13 +362,11 @@ input[type=range] { width: 100%; accent-color: var(--gold) }
 @media (max-width: 365px) {
  .today-stats { padding: 0; gap: 5px }
  .today-stats .metric strong { font-size: 14px }
- .runway { flex-wrap: wrap; gap: 2px }
 }
 .daily, .report { width: 100%; max-width: 100% }
 .daily { min-height: 192px; aspect-ratio: auto }
 .daily .link { font-size: 13px; text-shadow: 0 1px 3px #001111 }
 .week-card .report { aspect-ratio: auto; overflow-wrap: anywhere }
-.ring > svg { height: auto; aspect-ratio: 1 }
 .eyebrow { text-transform: uppercase; font-weight: 650; font-size: 11px; letter-spacing: .1em; color: #bad0ca }
 @media (max-width: 365px) {
   .daily .link { font-size: 12px }
