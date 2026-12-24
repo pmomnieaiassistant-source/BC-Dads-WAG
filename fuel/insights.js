@@ -74,18 +74,18 @@ function chart(data, field, line = false) {
   const paths = coords.map(([x, y], i) => {
     const label = esc(fullDate(points[i].date)) + ' · ' + format(points[i][field]);
     if (line) return '<circle cx="' + x + '" cy="' + y + '" r="' + (days > 100 ? 1.3 : 3) +
-      '" fill="#81d6bb"><title>' + label + '</title></circle>';
+      '" fill="var(--mint)"><title>' + label + '</title></circle>';
     return '<rect x="' + (x - width / 2) + '" y="' + y + '" width="' + width + '" height="' + Math.max(1, 99 - y) +
-      '" rx="' + Math.min(4, width / 2) + '" fill="' + (points[i].complete || field === 'burn' ? '#ffae65' : '#916344') +
+      '" rx="' + Math.min(4, width / 2) + '" fill="' + (points[i].complete || field === 'burn' ? 'var(--gold)' : 'var(--bar-muted)') +
       '"><title>' + label + '</title></rect>';
   });
   let fill = '';
   if (line && points.length > 1) {
     const shape = coords.map(c => c.join(',')).join(' ');
-    fill = '<defs><linearGradient id="' + chartId + '" x2="0" y2="1"><stop stop-color="#75dfc0" stop-opacity=".4"/>' +
-      '<stop offset="1" stop-color="#75dfc0" stop-opacity="0"/></linearGradient></defs>' +
+    fill = '<defs><linearGradient id="' + chartId + '" x2="0" y2="1"><stop stop-color="var(--mint)" stop-opacity=".4"/>' +
+      '<stop offset="1" stop-color="var(--mint)" stop-opacity="0"/></linearGradient></defs>' +
       '<polygon fill="url(#' + chartId + ')" points="' + coords[0][0] + ',99 ' + shape + ' ' + coords.at(-1)[0] + ',99"/>' +
-      '<polyline fill="none" stroke="#81d6bb" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="' + shape + '"/>';
+      '<polyline fill="none" stroke="var(--mint)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" points="' + shape + '"/>';
   }
   return '<div class="chart"><svg viewBox="0 0 320 104" role="img" aria-label="' + esc(field) + ' from ' +
     format(Math.min(...values)) + ' to ' + format(Math.max(...values)) + '"><path d="M3 15H317M3 56H317M3 99H317" stroke="currentColor" stroke-dasharray="3 5"/>' +
@@ -110,7 +110,7 @@ function energyCard(days, logged, completed) {
     btn('energy', 'WHOOP burn', chartMode === 'burn' ? 'on' : '', 'burn') + '</div>' +
     (values.length ? '<div class="energy"><b class="big">' + format(avg, 0) + ' <small>kcal</small></b>' +
       '<span class="sub">Average · ' + values.length + ' ' + label + '</span></div>' +
-      chart(days, chartMode) + (chartMode === 'cal' ? '<small>Brighter bars show complete days.</small>' : '<small>WHOOP estimates include activity and rest.</small>') :
+      chart(days, chartMode) + (chartMode === 'cal' ? '<small>Faded bars indicate partial days.</small>' : '<small>WHOOP estimates include activity and rest.</small>') :
       empty(chartMode === 'cal' ? 'Log a meal to start your chart' : 'No energy readings', chartMode === 'cal' ? '' : 'Connect WHOOP for daily estimates.')) + '</div>';
 }
 function habits(logged, full) {

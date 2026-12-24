@@ -8,7 +8,15 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Fuel Log">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#081617">
+<meta name="theme-color" content="#f8f6ef">
+<script>
+function setFuelTheme(value) {
+  const dark = value === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#0d1f20' : '#f8f6ef';
+}
+try { setFuelTheme(localStorage.getItem('fuel_theme')); } catch { setFuelTheme('light'); }
+</script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="icon" href="icon-180.png">
@@ -19,9 +27,7 @@
   html, body { overflow: hidden; overscroll-behavior: none }
   body { display: grid; height: 100vh; height: 100dvh; grid-template: minmax(0, 1fr) auto / minmax(0, 1fr) }
   #app { width: 100%; min-height: 0; margin-block: 0; overflow-y: auto; overscroll-behavior-y: contain; padding-bottom: 28px }
-  #tabs { position: relative; background: #0c1e1f; padding-block: 6px max(6px, var(--safe)) }
-  #tabs .tab { min-width: 0; height: 54px }
-  #tabs .tab.capture:not([aria-current]) span { background: transparent; color: inherit; width: 56px; height: 32px }
+  #tabs { position: relative; padding-bottom: calc(6px + max(10px, var(--safe))) }
 }
 </style>
 <script defer src="shared.js"></script>

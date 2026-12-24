@@ -18,7 +18,7 @@ function render() {
   keepFocus(() => {
     const date = today();
     const header = '<header>' + btn('profile', '<img src="icon-180.png" alt="">Fuel Log', 'brand', '', 'aria-label="Your targets"') +
-      '<div class="row">' + btn('pickDay', icon('calendar', 16) + fullDate(date), 'today-link') +
+      '<div class="row">' + btn('pickDay', icon('calendar', 16) + fullDate(date), 'today-link', '', 'aria-label="Calendar and search, ' + fullDate(date) + '"') +
       tool('settings', 'settings', 'Settings') + '</div></header>';
     const screens = { capture: captureScreen, history: historyScreen, insights: insightsScreen, log: logScreen, plan: planScreen };
     app.innerHTML = header + (screens[view] || captureScreen)(date);
@@ -26,7 +26,7 @@ function render() {
     const current = ['history', 'insights'].includes(view) ? 'log' : view;
     const names = { log: 'Log', capture: 'Capture', plan: 'Plan' }, glyphs = { log: 'book', capture: 'camera', plan: 'target' };
     tabs.innerHTML = ['log', 'capture', 'plan'].map(name =>
-      btn('tab', '<span>' + icon(glyphs[name], 24) + '</span>' + names[name],
+      btn('tab', '<span>' + icon(glyphs[name], 21) + '</span>' + names[name],
         'tab ' + name, name, name === current ? 'aria-current="page"' : '')).join('');
     watchPhotos();
   });
@@ -110,12 +110,14 @@ function macro(name, value, cls) {
   return '<span class="macro ' + cls + '">' + name + ' <strong>' + format(value || 0, 0) + 'g</strong></span>';
 }
 function dayCard(d, label) {
-  const left = view === 'capture' ? fuel.left : null;
-  return '<div class="daily"><div class="daily-top"><div class="eyebrow">' + label + '</div>' +
-    '<div class="calories">' + format(d.cal || 0) + '<small> kcal' + (left ? ' of ' + format(fuel.targets.calories) : '') + '</small></div></div>' +
-    '<div class="macros">' + macro('Protein', d.protein, 'ruby') + macro('Carbs', d.carbs, 'gold') + macro('Fat', d.fat, 'mint') + '</div>' +
-    (left ? btn('tab', (left.calories >= 0 ? format(left.calories) + ' kcal left' : format(-left.calories) + ' kcal over') +
-      ' · ' + format(Math.max(0, left.protein)) + 'g protein to go ' + icon('right', 15), 'link', 'log') : '') + '</div>';
+  const left = fuel.left;
+  const detail = left ? format(Math.abs(left.calories), 0) +
+    (left.calories >= 0 ? ' kcal left' : ' kcal over') : 'Open log';
+  return btn('todayLog', '<span class="daily-top"><span class="eyebrow">' + label + '</span>' +
+    '<span class="calories">' + format(d.cal || 0, 0) + '<small> kcal</small></span>' +
+    '<span class="daily-link">' + detail + icon('right', 15) + '</span></span>' +
+    '<span class="macros">' + macro('Protein', d.protein, 'ruby') + macro('Carbs', d.carbs, 'gold') +
+    macro('Fat', d.fat, 'mint') + '</span>', 'daily', 'log');
 }
 function entryCard(e) {
   return '<div class="entry">' + btn('entry', foodThumb(e) +
@@ -154,7 +156,9 @@ function getUsuals() {
   return [...map.values()].sort((a, b) => Number(b.e.pinned) - Number(a.e.pinned) || b.count - a.count);
 }
 function usual(e) {
-  return btn('repeat', foodThumb(e, 'mini') + '<span>' + esc(e.summary) + '</span>' + icon('plus', 16), 'usual', e.id);
+  return btn('repeat', foodThumb(e, 'mini') + '<span class="usual-info"><b>' + esc(e.summary) +
+    '</b><small>' + format(e.calories, 0) + ' kcal</small></span>' + icon('plus', 17),
+    'usual', e.id, 'aria-label="Log again, ' + esc(e.summary) + '"');
 }
 function captureScreen(day) {
   const list = fuel.entries.filter(e => e.day === day);
@@ -162,11 +166,11 @@ function captureScreen(day) {
   const quick = usuals.filter(x => x.e.pinned || x.count >= 2);
   const recent = quick.length ? quick : usuals;
 
-  return '<div class="columns"><div>' + dayCard(fuel.days[day] || {}, 'Today’s intake') +
+  return '<div class="columns capture-layout"><div>' + dayCard(fuel.days[day] || {}, 'Today’s intake') +
     '<div id="composer" class="card compose">' + composer(draft) + '</div>' + queued() +
     (recent.length ? section(quick.length ? 'My usuals' : 'Log again', btn('usuals', 'View all ' + icon('right', 15), 'link')) +
       '<div class="rail">' + recent.slice(0, 8).map(x => usual(x.e)).join('') + '</div>' : '') +
-    '</div><div>' + section('Recent entries', btn('tab', 'Full log ' + icon('right', 15), 'link', 'log')) +
+    '</div><div>' + section('Recent entries', btn('todayLog', 'Full log ' + icon('right', 15), 'link', 'log')) +
     timeline(list.slice(0, 3)) + '</div></div>';
 }
 function composer(data, chat = false) {
@@ -327,6 +331,7 @@ Object.assign(actions, {
   },
   day(id) { selected = id; render(); },
   imageLibrary,
+  todayLog() { logDay = today(); navigate('log'); },
   entry: id => openEntry(id),
   usuals: openUsuals,
   checkout: openCheckout,

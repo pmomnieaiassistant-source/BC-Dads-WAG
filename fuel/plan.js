@@ -90,20 +90,33 @@ function chips(day) {
     (d.addedSugarPartial || d.sugarPartial ? '+ partial · — unknown' : 'Includes estimated nutrition') + '</small>' +
     (current && hasTargets() ? btn('ideas', 'Meal ideas ' + icon('sparkle', 16), 'link') : '') + '</div>';
 }
+// Keep the date strip in place when stepping through a week.
+function logDates(now) {
+  const age = Math.round((dateOf(now) - dateOf(logDay)) / 86400000);
+  const end = add(now, -7 * Math.floor(age / 7));
+  return '<div class="date-strip" role="group" aria-label="Select a day">' +
+    Array.from({ length: 7 }, (_, i) => {
+      const date = add(end, i - 6);
+      return btn('selectLogDate', '<small>' + dateName(date, {weekday:'short'}) +
+        '</small><b>' + Number(date.slice(-2)) + '</b>', fuel.days[date] ? 'logged' : '', date,
+        'aria-label="' + fullDate(date) + (fuel.days[date] ? ', meals logged' : '') +
+        '" aria-pressed="' + (date === logDay) + '"');
+    }).join('') + '</div>';
+}
 function logScreen() {
   const now = today();
   logDay = logDay && logDay <= now ? logDay : now;
   const list = fuel.entries.filter(e => e.day === logDay);
-  return '<div class="page-title"><h1>Log</h1><div class="row">' +
-    btn('tab', icon('insights', 18) + 'Insights', 'pill', 'insights') +
-    btn('pickDay', icon('calendar', 18), 'pill', '', 'aria-label="Calendar and search"') + '</div></div>' +
-    '<div class="day-switch">' + tool('logDay', 'left', 'Previous day', '-1') + '<strong>' + dayName(logDay) + '</strong>' +
-    btn('logDay', icon('right'), 'tool', '1', 'aria-label="Next day" ' + (logDay >= now ? 'disabled' : '')) + '</div>' +
-    ringsCard(logDay) +
-    chips(logDay) +
-    section('Meals', '<b class="sub">' + format(fuel.days[logDay]?.cal || 0) + ' kcal</b>') + timeline(list) +
-    (list.length ? checkout(logDay) : '') +
-    (logDay !== now ? btn('past', icon('plus') + 'Add to ' + dateName(logDay), 'secondary wide', logDay) : '');
+  const heading = logDay === now ? 'Today' : dateName(logDay);
+  return '<div class="page-title log-title"><h1>' + heading + '</h1><div class="day-switch">' +
+    tool('logDay', 'left', 'Previous day', '-1') +
+    btn('logDay', icon('right'), 'tool', '1', 'aria-label="Next day" ' + (logDay >= now ? 'disabled' : '')) +
+    btn('tab', icon('insights', 18) + 'Insights', 'pill', 'insights') + '</div></div>' +
+    '<div class="columns log-layout"><div>' + logDates(now) +
+    ringsCard(logDay) + chips(logDay) + '</div><div>' +
+    section('Meals', list.length ? '<span class="sub">' + list.length + (list.length === 1 ? ' entry' : ' entries') + '</span>' : '') +
+    timeline(list) + (list.length ? checkout(logDay) : '') +
+    (logDay !== now ? btn('past', icon('plus') + 'Add to ' + dateName(logDay), 'secondary wide', logDay) : '') + '</div></div>';
 }
 
 function idea(it) {
@@ -208,6 +221,9 @@ Object.assign(actions, {
       '<p class="sub">WHOOP includes rest and activity. We average available readings from the previous 14 days, excluding today. With fewer than three readings we use your profile. Workouts are counted once.</p>' +
       btn('profile', 'Edit targets', 'secondary wide'));
   },
+  selectLogDate(date) {
+    if (date <= today()) { logDay = date; render(); }
+  },
   logDay(step) {
     const next = add(logDay || today(), +step);
     if (next > today()) return;
@@ -266,21 +282,21 @@ function planScreen() {
   const status = card.draft ? 'Review proposal' : card.approved ? 'View plan & chat' : 'Start check-in';
   const baseline = evidence.baseline, prior = Object.keys(cards).filter(k => k < week && /^\d{4}-\d\d-\d\d$/.test(k)).sort().reverse();
   const result = '<div class="week-card card">' +
-    btn('coach', '<small>THIS WEEK &nbsp; · &nbsp; ' + weekLabel(week) + '</small><strong>' +
+    btn('coach', '<small>This week · ' + weekLabel(week) + '</small><strong>' +
       esc(a?.title || (cards.master?.approved ? 'Your weekly check-in' : 'Start where you are')) + '</strong><span>' +
       status + icon('right', 17) + '</span>', 'report', week) +
     '<div class="pad">' + (a ? '<div class="eyebrow">' + (card.draft ? 'Proposed · awaiting approval' : 'Approved') +
       '</div><p>' + esc(a.focus) + '</p>' + habitRows(a) :
       '<p>' + (cards.master?.approved ? 'Review your last week and choose a small next step.' :
         'Choose your pace in My Plan. Your Sunday check-in will use that strategy and your recent log.') + '</p>' +
-      btn('coach', cards.master?.approved ? 'Open this week' : 'Build my strategy', 'secondary wide', cards.master?.approved ? week : 'master')) +
+      btn('coach', cards.master?.approved ? 'Open this week' : 'Build my strategy', 'primary wide', cards.master?.approved ? week : 'master')) +
     '</div></div>';
   const w = evidence.weightFirst7, last = evidence.weightLast7;
   const sampleDays = baseline.complete || baseline.logged;
   return header + '<div class="columns"><div>' + result +
     c.inbox.map(x => btn('opieReview', icon('sparkle') + '<span>From Opie<small>' + esc(x.text) + '</small></span>' + icon('right'), 'card suggestion wide', x.id)).join('') +
     '</div><div>' + section('Your baseline', '<small>Prior 7 days</small>') +
-    '<div class="card pad">' + (baseline.logged ?
+    '<div class="card pad baseline">' + (baseline.logged ?
       '<div class="metrics">' + metric('Calories', format(baseline.cal, 0), 'kcal/day') + metric('Protein', format(baseline.protein) + ' g', 'per day') +
       metric('Weekly drinks', format(baseline.standardDrinks), 'std. drinks') + '</div>' +
       '<p class="sub">Daily averages use ' + (baseline.complete ? baseline.complete + ' complete' : baseline.logged + ' logged') +

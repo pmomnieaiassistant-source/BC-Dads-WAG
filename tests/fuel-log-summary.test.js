@@ -40,3 +40,18 @@ assert.match(card(), /200 kcal below/);
 data.days = {};
 assert.match(card(), /Set targets/);
 assert.doesNotMatch(card(), /NaN|Infinity/);
+
+// Picking another day keeps the same seven dates until we cross the week boundary.
+ctx.render = () => {};
+const actions = vm.runInContext('actions', ctx);
+data.days['2026-06-09'] = {cal:1500};
+actions.selectLogDate('2026-06-09');
+const strip = ctx.logDates(day);
+assert.equal((strip.match(/data-act="selectLogDate"/g) || []).length, 7);
+assert.match(strip, /data-id="2026-06-09" class="logged"[^>]*aria-pressed="true"/);
+assert.match(strip, /data-id="2026-06-10"/);
+actions.selectLogDate('2026-06-11');
+assert.equal(ctx.logDates(day), strip);
+actions.logDay('-6');
+assert.doesNotMatch(ctx.logDates(day), /data-id="2026-06-10"/);
+assert.match(ctx.logDates(day), /data-id="2026-06-03"[^>]*aria-pressed="true"/);

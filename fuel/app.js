@@ -358,8 +358,23 @@ function speak(target) {
 Object.assign(actions, {
   close: closeSheet, tab: navigate, speak,
   pause: pausePhoto,
+  appearance(theme) {
+    setFuelTheme(theme);
+    localStorage.setItem('fuel_theme', theme);
+    sheet.querySelectorAll('[data-act="appearance"]').forEach(button => {
+      const selected = theme === button.dataset.id;
+      button.setAttribute('aria-pressed', selected);
+      button.classList.toggle('on', selected);
+    });
+  },
   settings() {
     openSheet('settings', 'Fuel Log', '<p>Signed in as <b>' + esc(fuel.name) + '</b></p>' +
+      '<div class="switch appearance" role="group" aria-label="Appearance">' +
+      ['light','dark'].map(theme => {
+        const active = document.documentElement.dataset.theme === theme;
+        return btn('appearance', icon(theme === 'light' ? 'sun' : 'moon', 17) + (theme === 'light' ? 'Light' : 'Dark'),
+          active ? 'on' : '', theme, 'aria-pressed="' + active + '"');
+      }).join('') + '</div>' +
       btn('profile', icon('target') + 'Targets & goals', 'secondary wide') +
       '<p class="sub">Days run from 4 am to 4 am in ' + esc(zone()) + '. Fuel records are stored in the WAG spreadsheet and visible to its editors.</p>' +
       btn('imageLibrary', icon('image') + 'Image library', 'secondary wide') +
