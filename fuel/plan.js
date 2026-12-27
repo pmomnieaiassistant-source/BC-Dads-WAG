@@ -45,20 +45,22 @@ function calorieMeter(consumed, ref, day) {
   const status = gap === 0 ? (ref.planned ? 'Target reached' : 'At average') :
     format(Math.abs(gap)) + ' kcal ' + (ref.planned ? (gap > 0 ? 'left' : 'over') : (gap > 0 ? 'below' : 'above'));
   const label = ref.planned ? 'Daily target' : ref.dates.length === 1 ? dateName(ref.dates[0]) + ' intake' : 'Prior average';
-  const scale = Math.max(kcal, goal);
+  const fill = Math.min(100, kcal * 100 / goal);
   return btn('breakdown',
-    '<span class="spread"><span class="energy-total">' + number + ' / ' + format(goal) + ' kcal</span>' +
-      '<strong>' + format(pct) + '%</strong></span>' +
-    '<span class="energy-bar" aria-hidden="true"><span style="width:' + 100 * Math.min(goal, kcal) / scale + '%"></span>' +
-      (gap < 0 ? '<i style="width:' + -100 * gap / scale + '%"></i>' : '') + '</span>' +
+    '<span class="gauge"><svg viewBox="0 0 200 110" aria-hidden="true">' +
+      '<path d="M10 100 A90 90 0 0 1 190 100"/>' +
+      (fill ? '<path class="' + (gap < 0 ? 'over' : 'filled') +
+        '" d="M10 100 A90 90 0 0 1 190 100" pathLength="100" stroke-dasharray="' + fill + ' 100"/>' : '') +
+      '</svg><span class="energy-total">' + number + 'of ' + format(goal) + ' kcal</span></span>' +
+    '<strong>' + format(pct) + '%</strong>' +
     '<span class="spread"><span>' + status + '</span><span class="energy-source">' + label + icon('right', 14) + '</span></span>',
     'energy-meter', day);
 }
 function ringsCard(day) {
   const d = fuel.days[day] || {}, ref = logBenchmark(day);
   return '<div class="card log-summary" id="dayRings">' + calorieMeter(d.cal, ref, day) +
-    '<div class="rings">' + ring('Protein', d.protein, ref.protein, 'var(--rose)') +
-    ring('Carbs', d.carbs, ref.carbs, '#f4d35e') + ring('Fat', d.fat, ref.fat, 'var(--mint)') +
+    '<div class="rings">' + ring('Protein', d.protein, ref.protein, '#ff913e') +
+    ring('Carbs', d.carbs, ref.carbs, '#ffc28d') + ring('Fat', d.fat, ref.fat, '#a7bada') +
     '</div></div>';
 }
 function showAverage(ref) {
