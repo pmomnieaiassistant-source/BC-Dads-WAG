@@ -8,14 +8,14 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Fuel Log">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="theme-color" content="#f8f6ef">
+<meta name="theme-color" content="#090f20">
 <script>
 function setFuelTheme(value) {
-  const dark = value === 'dark';
+  const dark = value !== 'light';
   document.documentElement.dataset.theme = dark ? 'dark' : 'light';
-  document.querySelector('meta[name="theme-color"]').content = dark ? '#0d1f20' : '#f8f6ef';
+  document.querySelector('meta[name="theme-color"]').content = dark ? '#090f20' : '#f8f6ef';
 }
-try { setFuelTheme(localStorage.getItem('fuel_theme')); } catch { setFuelTheme('light'); }
+try { setFuelTheme(localStorage.getItem('fuel_theme')); } catch { setFuelTheme('dark'); }
 </script>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
