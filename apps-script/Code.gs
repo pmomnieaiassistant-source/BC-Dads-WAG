@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.42';
+var V7_VERSION = '10.43';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -45,6 +45,7 @@ var TAB = {
 };
 
 var HEAD = {
+  New_Year_Resolutions: ['year','participant_id','goals_json','answers_json','updated_at'],
   Workouts: ['workout_id', 'participant_id', 'workout_date', 'workout_start', 'workout_end',
              'duration_minutes', 'strain', 'source', 'activity', 'effort', 'note', 'created_at', 'status', 'edited_at',
              'avg_hr', 'max_hr', 'kilojoules', 'distance_m', 'zones', 'link_to', 'entered_by',
@@ -1275,6 +1276,7 @@ function handleApi_(req) {
   }
 
   var handlers = {
+    resEnroll: apiResEnroll_, resLeave: apiResLeave_, resAnswer: apiResAnswer_,
     logWorkout: apiLogWorkout_, editWorkout: apiEditWorkout_, deleteWorkout: apiDeleteWorkout_,
     react: apiReact_, comment: apiComment_, deleteComment: apiDeleteComment_,
     settle: apiSettle_, payment: apiPayment_, join: apiJoin_, leave: apiLeave_, weight: apiWeight_,
@@ -2732,6 +2734,7 @@ function feedItems_(me, ctx, onlyPid, limit, weekWorkouts, profileWorkouts) {
       });
     });
   }
+  if (!onlyPid) items = items.concat(resRecaps_(ctx));
   items.sort(function(a, b) { return new Date(b.ts).getTime() - new Date(a.ts).getTime(); });
   items = items.slice(0, limit);
 
@@ -3064,6 +3067,7 @@ function buildStateCore_(me, ctx) {
     bank: bank,
     chals: chalState_(me, ctx),
     challenges: ch,
+    resolutions: resState_(me, ctx),
     stats: extras.stats,
     badges: extras.badges,
     badgeHist: badgeHistory_(ctx)
