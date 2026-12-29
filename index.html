@@ -1757,8 +1757,75 @@ h2.h{font-size:18px}
     return sheetWrap('Propose a side bet', body, '<button class="btn" data-a="betPost">Post the bet</button>');
   }
 
+  function resolutionCard(promptOnly) {
+    var r = S.me.resolutions;
+    if (!r || (promptOnly && !r.due)) return '';
+    var label = r.due ? 'Sunday check-in' : r.active ? 'My resolutions' : 'New Year’s resolutions';
+    return '<button class="card row between" style="width:100%;text-align:left" data-a="resOpen">' +
+      '<span class="col"><b>' + label + '</b><span class="sub">' +
+      (r.due ? 'Did you keep your resolutions this week?' : r.active ? r.active + ' active · View progress' : 'Optional · Weekly check-ins · No fines') +
+      '</span></span><span class="pill lime">' + (r.due ? 'Check in' : r.active ? 'Open' : 'Set up') + '</span></button>';
+  }
+
+  function resDate(iso, offset) {
+    return new Date(Date.parse(iso) + offset*86400000).toLocaleDateString('en-US',
+      {month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+  }
+  function resolutionSheet(t) {
+    var r=t.summary, title='New Year’s resolutions';
+    var html='<p class="sub">Sunday check-ins start Jan 3, 2027. Only you see your goals in WAG. No fines or public posts. Skipped and unanswered weeks don’t count.</p>';
+    if (r.active) html+='<h2 class="h">Week ending ' + resDate(r.week,0) + '</h2>';
+    var archived='';
+    t.data.goals.forEach(function(g,i){
+      var y=(g.log.match(/Y/g)||[]).length, total=y+(g.log.match(/N/g)||[]).length;
+      var n=(Date.parse(r.week)-Date.parse(g.start))/604800000;
+      var answer=g.log.charAt(n);
+      var h='<section class="card col" style="gap:12px;overflow-wrap:anywhere"><b>'+esc(g.name)+'</b>' +
+        '<span class="sub">'+(total ? 'Kept '+y+' of '+total+' weeks · '+Math.round(100*y/total)+'%' : 'No scored weeks yet')+'</span>';
+      if (!g.archived) {
+        if (n<0) h+='<span class="sub">First check-in '+resDate(g.start,0)+'</span>';
+        else {
+          h+='<div class="row" style="flex-wrap:wrap">';
+          ['Y','N','S'].forEach(function(v,j){
+            h+='<button style="min-height:44px" class="pill'+(answer===v?' lime':'')+'" aria-pressed="'+(answer===v)+'" data-a="resAnswer" data-id="'+i+'" data-answer="'+v+'">'+['Kept it','Missed','Skip'][j]+'</button>';
+          });
+          h+='</div>';
+        }
+        h+='<button class="link" data-a="resArchive" data-id="'+i+'">Retire goal</button>';
+      }
+      if(g.log.length){
+        h+='<details><summary>Weekly history</summary>';
+        for(var j=g.log.length-1;j>=0;j--) h+='<p class="sub">'+resDate(g.start,j*7)+' · '+({Y:'Kept',N:'Missed',S:'Skipped'}[g.log[j]]||'Unanswered')+'</p>';
+        h+='</details>';
+      }
+      h+='</section>';
+      if(g.archived) archived+=h; else html+=h;
+    });
+    html+='<section class="card col" style="gap:12px"><label for="resLines">Add resolutions, one per line</label>' +
+      '<textarea id="resLines" rows="4" style="width:100%;font-size:16px" placeholder="Read for 20 minutes a day&#10;Call my parents every Sunday">'+esc(t.draft||'')+'</textarea>' +
+      '<button class="btn" data-a="resAdd">'+(r.active?'Add goals':'Opt in and save')+'</button></section>';
+    if(archived) html+='<details><summary>Retired goals</summary>'+archived+'</details>';
+    if(r.active) html+='<button class="btn ghost" data-a="resLeave">Opt out and keep history</button>';
+    return sheetWrap(title,html);
+  }
+  function resolutionRequest(op, fields) {
+    var t=top(), pid=S.me.pid, opening=op==='read';
+    if (!opening && (!t || t.t!=='resolutions' || t.pid!==pid)) return;
+    var req=fields||{}; req.op=op;
+    if(!opening){ req.rev=t.data.rev; req.week=t.summary.week; t.draft=val('resLines'); }
+    api('resolutions',req).then(function(j){
+      if(!j || !j.tracker || !S || S.me.pid!==pid) return;
+      S.me.resolutions=j.summary;
+      if(opening) return pushSheet({t:'resolutions',pid:pid,data:j.tracker,summary:j.summary});
+      if(top()!==t) return render();
+      t.data=j.tracker; t.summary=j.summary;
+      if(op==='add' || op==='leave') {t.draft='';document.getElementById('resLines').value='';}
+      renderSheet(); toast(op==='leave'?'Reminders stopped':'Saved');
+    });
+  }
+
   function viewChallenges() {
-    var c = S.challenges, h = sideBetsSection() + '<h2 class="h" style="margin-top:8px">Challenges</h2>';
+    var c = S.challenges, h = resolutionCard(false) + sideBetsSection() + '<h2 class="h" style="margin-top:8px">Challenges</h2>';
     h += '<section class="card col" style="gap:12px"><div class="row between"><div class="col" style="gap:1px"><b style="font-size:17px">Weekly Strain</b><span class="sub">Total WHOOP day strain, Mon Sun   ' + c.strain.count + ' in</span></div>' +
       '<button class="pill' + (c.strain.joined ? '' : ' lime') + '" data-a="' + (c.strain.joined ? 'leave' : 'join') + '" data-id="strain">' + (c.strain.joined ? 'Leave' : 'Join') + '</button></div>';
     if (S.me.whoop !== 'connected' && c.strain.joined) h += '<p class="sub">You need WHOOP connected to score here.</p>';
@@ -1958,6 +2025,7 @@ h2.h{font-size:18px}
     var h = '<section class="card col" style="gap:12px"><div class="row">' + avatar(S.me.pid) + '<div class="col grow" style="gap:1px"><b style="font-size:18px">' + esc(S.me.name) + '</b><span class="sub">' + esc(S.week.label) + '</span></div></div>' +
       '<button class="btn ghost" data-a="profile" data-id="' + esc(S.me.pid) + '">View my profile and badges</button></section>';
     h += myWeekCard();
+    h += resolutionCard(false);
     if (canEditAvatar(S.me.pid)) h += '<button class="card row between" data-a="avatarPick" data-id="' + esc(S.me.pid) + '" style="width:100%;text-align:left"><span class="grow">Change profile picture</span>' + CHEV + '</button>';
     var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
     h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';
@@ -2355,7 +2423,8 @@ h2.h{font-size:18px}
     if (t.t === 'bet') grabBet();
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
-    el.innerHTML = t.t === 'pow' ? powSheet() : t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    if(t.t==='resolutions' && document.getElementById('resLines')) t.draft=document.getElementById('resLines').value;
+    el.innerHTML = t.t === 'resolutions' ? resolutionSheet(t) : t.t === 'pow' ? powSheet() : t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (t.t === 'avatarCrop') bindAvatarCrop();
     if (t.t === 'appset') updateSyncControls();
@@ -2385,7 +2454,7 @@ h2.h{font-size:18px}
     if ((S.me.sessions || S.me.prog) && window.WAGProg && !ui.progInit) { ui.progInit = true; WAGProg.init(); }
     if (!showFab) setFab(false);
     // While a full-screen page is open the tab underneath is not drawn, so there is only ever one copy of each post on the page.
-    view.innerHTML = open ? '' : easyBanner() + { feed: viewFeed, tracker: viewTracker, workout: viewWorkout, challenges: viewChallenges, me: viewMe }[ui.tab]();
+    view.innerHTML = open ? '' : easyBanner() + (ui.tab === 'feed' || ui.tab === 'tracker' ? resolutionCard(true) : '') + { feed: viewFeed, tracker: viewTracker, workout: viewWorkout, challenges: viewChallenges, me: viewMe }[ui.tab]();
     if (!open && ui.tab === 'feed') restoreStacks();
     renderSheet();
     metricVisible();
@@ -2401,6 +2470,15 @@ h2.h{font-size:18px}
     var m = document.getElementById('fabMenu'); if (m) m.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
   var ACT = {
+    resOpen:function(){resolutionRequest('read');},
+    resAdd:function(){
+      var lines=val('resLines').split(/\r?\n/).map(function(s){return s.trim();}).filter(Boolean);
+      if (!lines.length) return toast('Add a resolution first.');
+      resolutionRequest('add',{lines:lines});
+    },
+    resAnswer:function(id,el){resolutionRequest('answer',{index:Number(id),answer:el.getAttribute('data-answer')});},
+    resArchive:function(id){if(confirm('Retire this goal and keep its history?')) resolutionRequest('archive',{index:Number(id)});},
+    resLeave:function(){if(confirm('Stop weekly check-ins and retire all goals?')) resolutionRequest('leave');},
     adminPhotos: function() { if (!S.me.admin) return; pushSheet({t:'avatarAdmin'}); ACT.avatarReload(); },
     avatarReload: function() { api('profilePhotoState', {}, false).then(function(j) { if (j) render(); }); },
     avatarBegin: function() {

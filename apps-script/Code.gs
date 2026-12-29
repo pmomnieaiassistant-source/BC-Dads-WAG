@@ -1073,6 +1073,7 @@ function runSync_(mode, fullWhoop) {
     var events = generateEvents_(ctx);
     try { events += settleSideBets_(ctx); } catch (sbErr) { Logger.log('side bets: ' + sbErr.message); }
     try { events += generateBadgeEvents_(ctx).length; } catch (bErr) { Logger.log('badge events: ' + bErr.message); }
+    try { resolutionReminders_(ctx); } catch (err) { Logger.log('Resolution reminder unavailable'); }
     writeTrackerTab_(ctx);
     var note = 'whoop_new=' + whoop.added + '; whoop_updated=' + whoop.changed + '; strava_new=' + strava.added + '; scrub=' + (scrub.error ? 'skipped (' + scrub.error + ')' : scrub.merged + ' merged of ' + scrub.asked) + '; sms_new=' + sms.added +
       (sms.note ? ' (' + sms.note + ')' : '') + '; events=' + events +
@@ -1227,6 +1228,7 @@ function handleApi_(req) {
   launchModeMark_(me, req.homeScreen);
 
   var action = str_(req.action);
+  if (action === 'resolutions') return resolutionAPI_(me, req);
   var profilePid = str_(req.profile);
   var ctx;
 
@@ -3046,6 +3048,7 @@ function buildStateCore_(me, ctx) {
     version: V7_VERSION, now: nowIso_(),
     lastSync: str_(PropertiesService.getScriptProperties().getProperty('LAST_SYNC_AT')),
     me: {
+      resolutions: resolutionSummary_(resolutionRead_(me.pid),ctx.today),
       pid: me.pid, name: me.name, whoop: whoopStatus_(me.pid), strava: stravaStatus_(me.pid), prog: progAllowed_(me, ctx.settings), sessions: sessionsAllowed_(me, ctx.settings), easy: easyOn_(me, ctx.settings), push: pushInfo_(me), admin: isAdmin_(me, ctx.settings),
       hidden: str_(ctx.settings[me.pid + '|hidden']).split(',').map(str_).filter(function(x) { return x; }),
       connectUrl: redirect ? redirect + '?connect=' + encodeURIComponent(me.key) : ''
@@ -4160,4 +4163,78 @@ function profilePhotoApi_(me, action, req) {
     return v2 ? { ok: true, profilePhotoProtocol: 2, profilePhotos: profilePhotoStateV2_(me, null, req.known, true) }
               : { ok: true, profilePhotos: profilePhotoState_(me) };
   } finally { lock.releaseLock(); }
+}
+
+// A member's goals stay outside the shared feed, profile and cached app state.
+// Each goal has one character per Sunday from start through its last answer.
+function resolutionRead_(pid) {
+  return JSON.parse(PropertiesService.getScriptProperties().getProperty('resolution.' + pid) ||
+    '{"rev":0,"goals":[]}');
+}
+function resolutionSunday_(today) {
+  return addDays_(today, -new Date(today + 'T12:00:00Z').getUTCDay());
+}
+function resolutionSummary_(d, today) {
+  var week = resolutionSunday_(today);
+  var active = d.goals.filter(function(g) { return !g.archived; });
+  var due = active.some(function(g) {
+    return g.start <= week && !/[YNS]/.test(g.log.charAt((dayNum_(week)-dayNum_(g.start))/7));
+  });
+  return { active: active.length, due: due, week: week };
+}
+function resolutionAPI_(me, req) {
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return {ok:false,error:'Please try again in a moment.'};
+  try {
+    var d = resolutionRead_(me.pid), today = loadCtx_().today;
+    var week = resolutionSunday_(today), active = d.goals.filter(function(g){return !g.archived;});
+    if (req.op !== 'read') {
+      if (req.rev !== d.rev || req.week !== week)
+        return {ok:false,error:'Your tracker changed. Close and reopen it to refresh.'};
+      if (req.op === 'add') {
+        if (!Array.isArray(req.lines) || !req.lines.length || active.length + req.lines.length > 12)
+          return {ok:false,error:'Keep up to 12 active resolutions.'};
+        var names = active.map(function(g){return g.name.toLowerCase();});
+        var start = week === today ? week : addDays_(week,7);
+        if (start < '2027-01-03') start = '2027-01-03';
+        for (var i=0;i<req.lines.length;i++) {
+          var name = str_(req.lines[i]).trim();
+          if (!name || name.length > 120 || names.indexOf(name.toLowerCase()) !== -1)
+            return {ok:false,error:'Use different goals of 1–120 characters each.'};
+          names.push(name.toLowerCase());
+          d.goals.push({name:name,start:start,log:''});
+        }
+      } else if (req.op === 'answer') {
+        var g = d.goals[req.index];
+        if (!Number.isInteger(req.index) || !g || g.archived || week < g.start ||
+            ['Y','N','S'].indexOf(req.answer) === -1) return {ok:false,error:'Invalid check-in.'};
+        var n = (dayNum_(week)-dayNum_(g.start))/7;
+        g.log = g.log.padEnd(n,'-').slice(0,n) + req.answer;
+      } else if (req.op === 'archive' && Number.isInteger(req.index) && d.goals[req.index]) {
+        d.goals[req.index].archived = true;
+      } else if (req.op === 'leave') {
+        d.goals.forEach(function(g){g.archived=true;});
+      } else return {ok:false,error:'Invalid request.'};
+      d.rev++;
+      var data = JSON.stringify(d);
+      if (Utilities.newBlob(data).getBytes().length > 9000)
+        return {ok:false,error:'Storage full. Your changes were not saved.'};
+      PropertiesService.getScriptProperties().setProperty('resolution.' + me.pid,data);
+    }
+    return {ok:true,tracker:d,summary:resolutionSummary_(d,today)};
+  } finally {lock.releaseLock();}
+}
+
+// Called under the regular sync lock. Respect existing phone and updates settings.
+function resolutionReminders_(ctx) {
+  var week = resolutionSunday_(ctx.today);
+  if (week !== ctx.today || Number(Utilities.formatDate(new Date(),ctx.tz,'H')) < 18) return;
+  var props = PropertiesService.getScriptProperties();
+  ctx.people.forEach(function(p){
+    var key = 'resolutionAlert.' + p.pid;
+    if (!p.active || props.getProperty(key) === week) return;
+    if (resolutionSummary_(resolutionRead_(p.pid),ctx.today).due &&
+        pushQueue_(p.pid,'updates','Sunday check-in','How did your resolutions go this week? Open WAG to check in.'))
+      props.setProperty(key,week);
+  });
 }
