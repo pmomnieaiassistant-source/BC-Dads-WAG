@@ -26,7 +26,7 @@
 // This ONE file replaces Code.gs, webapp.gs, appsheet_v6_bridge.gs and Index.html.
 // ================================================================
 
-var V7_VERSION = '10.42';
+var V7_VERSION = '10.43';
 var SB_GRACE_MIN = 90;            // side bets: how long after a period ends before a "didn't happen" is paid out (lets late WHOOP data arrive)
 var APP_SYNC_COOLDOWN_MIN = 5;   // the in-app Sync button pulls WHOOP at most this often, for the whole group
 
@@ -3048,7 +3048,7 @@ function buildStateCore_(me, ctx) {
     version: V7_VERSION, now: nowIso_(),
     lastSync: str_(PropertiesService.getScriptProperties().getProperty('LAST_SYNC_AT')),
     me: {
-      resolutions: resolutionSummary_(resolutionRead_(me.pid),ctx.today),
+      resolutions: resolutionState_(me.pid, ctx.today),
       pid: me.pid, name: me.name, whoop: whoopStatus_(me.pid), strava: stravaStatus_(me.pid), prog: progAllowed_(me, ctx.settings), sessions: sessionsAllowed_(me, ctx.settings), easy: easyOn_(me, ctx.settings), push: pushInfo_(me), admin: isAdmin_(me, ctx.settings),
       hidden: str_(ctx.settings[me.pid + '|hidden']).split(',').map(str_).filter(function(x) { return x; }),
       connectUrl: redirect ? redirect + '?connect=' + encodeURIComponent(me.key) : ''
@@ -4168,8 +4168,13 @@ function profilePhotoApi_(me, action, req) {
 // A member's goals stay outside the shared feed, profile and cached app state.
 // Each goal has one character per Sunday from start through its last answer.
 function resolutionRead_(pid) {
-  return JSON.parse(PropertiesService.getScriptProperties().getProperty('resolution.' + pid) ||
+  var d = JSON.parse(PropertiesService.getScriptProperties().getProperty('resolution.' + pid) ||
     '{"rev":0,"goals":[]}');
+  if (!d || !Array.isArray(d.goals) || !Number.isInteger(d.rev)) throw new Error('Invalid resolution record');
+  // Retain goals created by an earlier tracker version.
+  if (!d.status) d.status = d.goals.length ? 'joined' : 'pending';
+  if (['pending','joined','declined','left'].indexOf(d.status) === -1) throw new Error('Invalid enrollment');
+  return d;
 }
 function resolutionSunday_(today) {
   return addDays_(today, -new Date(today + 'T12:00:00Z').getUTCDay());
@@ -4177,10 +4182,14 @@ function resolutionSunday_(today) {
 function resolutionSummary_(d, today) {
   var week = resolutionSunday_(today);
   var active = d.goals.filter(function(g) { return !g.archived; });
-  var due = active.some(function(g) {
+  var due = d.status === 'joined' && week <= '2027-12-26' && active.some(function(g) {
     return g.start <= week && !/[YNS]/.test(g.log.charAt((dayNum_(week)-dayNum_(g.start))/7));
   });
-  return { active: active.length, due: due, week: week };
+  return { status: d.status, invite: d.status === 'pending' && today >= '2026-12-30' && today <= '2027-12-31', active: d.status === 'joined' ? active.length : 0, due: due, week: week, rev: d.rev, ended: today > '2027-12-31' };
+}
+function resolutionState_(pid, today) {
+  try { return resolutionSummary_(resolutionRead_(pid), today); }
+  catch (e) { Logger.log('Resolution state unavailable'); return null; }
 }
 function resolutionAPI_(me, req) {
   var lock = LockService.getScriptLock();
@@ -4189,14 +4198,26 @@ function resolutionAPI_(me, req) {
     var d = resolutionRead_(me.pid), today = loadCtx_().today;
     var week = resolutionSunday_(today), active = d.goals.filter(function(g){return !g.archived;});
     if (req.op !== 'read') {
-      if (req.rev !== d.rev || req.week !== week)
-        return {ok:false,error:'Your tracker changed. Close and reopen it to refresh.'};
+      // Join and decline are idempotent, permanent and stored server-side per member.
+      if (req.op === 'join' || req.op === 'decline') {
+        var choice = req.op === 'join' ? 'joined' : 'declined';
+        if (d.status !== 'pending') {
+          return {ok:true,tracker:d.status === 'joined' ? d : {rev:d.rev,goals:[]},summary:resolutionSummary_(d,today)};
+        }
+        if (!resolutionSummary_(d,today).invite) return {ok:false,error:'The invitation is no longer available.'};
+        d.status = choice;
+      } else {
+        if (d.status !== 'joined') return {ok:false,error:'This challenge is not active for your account.'};
+        if (req.rev !== d.rev || req.week !== week)
+          return {ok:false,error:'Your tracker changed. Close and reopen it to refresh.'};
+        if (req.op !== 'leave' && today > '2027-12-31') return {ok:false,error:'The 2027 challenge has ended.'};
       if (req.op === 'add') {
         if (!Array.isArray(req.lines) || !req.lines.length || active.length + req.lines.length > 12)
           return {ok:false,error:'Keep up to 12 active resolutions.'};
         var names = active.map(function(g){return g.name.toLowerCase();});
         var start = week === today ? week : addDays_(week,7);
         if (start < '2027-01-03') start = '2027-01-03';
+        if (start > '2027-12-26') return {ok:false,error:'No 2027 check-ins remain.'};
         for (var i=0;i<req.lines.length;i++) {
           var name = str_(req.lines[i]).trim();
           if (!name || name.length > 120 || names.indexOf(name.toLowerCase()) !== -1)
@@ -4214,14 +4235,19 @@ function resolutionAPI_(me, req) {
         d.goals[req.index].archived = true;
       } else if (req.op === 'leave') {
         d.goals.forEach(function(g){g.archived=true;});
+        d.status = 'left';
       } else return {ok:false,error:'Invalid request.'};
+      }
       d.rev++;
       var data = JSON.stringify(d);
       if (Utilities.newBlob(data).getBytes().length > 9000)
         return {ok:false,error:'Storage full. Your changes were not saved.'};
       PropertiesService.getScriptProperties().setProperty('resolution.' + me.pid,data);
     }
-    return {ok:true,tracker:d,summary:resolutionSummary_(d,today)};
+    return {ok:true,tracker:d.status === 'joined' ? d : {rev:d.rev,goals:[]},summary:resolutionSummary_(d,today)};
+  } catch (e) {
+    Logger.log('Resolution request unavailable');
+    return {ok:false,error:'The resolution tracker is temporarily unavailable. Please try again.'};
   } finally {lock.releaseLock();}
 }
 
@@ -4233,7 +4259,8 @@ function resolutionReminders_(ctx) {
   ctx.people.forEach(function(p){
     var key = 'resolutionAlert.' + p.pid;
     if (!p.active || props.getProperty(key) === week) return;
-    if (resolutionSummary_(resolutionRead_(p.pid),ctx.today).due &&
+    var summary = resolutionState_(p.pid,ctx.today);
+    if (summary && summary.due &&
         pushQueue_(p.pid,'updates','Sunday check-in','How did your resolutions go this week? Open WAG to check in.'))
       props.setProperty(key,week);
   });

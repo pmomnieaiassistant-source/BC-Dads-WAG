@@ -682,7 +682,11 @@ h2.h{font-size:18px}
           toast(j.error || 'Something went wrong.', true); return null;
         }
         metricSuccess(action, data, j);
-        if (keep) { S = j.state; easyPinApply(); lsSet('bcd_state', JSON.stringify(S)); }
+        if (keep) {
+          // Ignore an older enrollment summary racing a saved choice; the latest revision wins.
+          if(S && S.me.pid===j.state.me.pid && S.me.resolutions && j.state.me.resolutions && S.me.resolutions.rev>j.state.me.resolutions.rev)j.state.me.resolutions=S.me.resolutions;
+          S = j.state; easyPinApply(); lsSet('bcd_state', JSON.stringify(S));
+        }
         if (j.profilePhotos && S) j._missingAvatars = applyPhotoState(j, requestKey, n, photoCandidate);
         // Protocol 2: no image work on the critical state-refresh path. Legacy servers still return the full map.
         if (action === 'state' && j.profilePhotoProtocol === 2 && !j.profilePhotos && S) {
@@ -783,7 +787,7 @@ h2.h{font-size:18px}
   }
   function typing() { var a = document.activeElement; return !!(a && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA')); }
   function refresh(quiet) {
-    return api('state', {}, quiet).then(function (j) { if (j && j.state && !(typing() || (quiet && ui.stack.length))) render(); if(j && j.state && window.WAGProg) WAGProg.refreshVisible(); return j; });
+    return api('state', {}, quiet).then(function (j) { if (j && j.state && !(typing() || (quiet && ui.stack.length))) { if(!maybeResolutionInvite())render(); } if(j && j.state && window.WAGProg) WAGProg.refreshVisible(); return j; });
   }
   function done(j) { if (j) render(); }
 
@@ -1759,7 +1763,7 @@ h2.h{font-size:18px}
 
   function resolutionCard(promptOnly) {
     var r = S.me.resolutions;
-    if (!r || (promptOnly && !r.due)) return '';
+    if (!r || r.status !== 'joined' || (promptOnly && !r.due)) return '';
     var label = r.due ? 'Sunday check-in' : r.active ? 'My resolutions' : 'New Year’s resolutions';
     return '<button class="card row between" style="width:100%;text-align:left" data-a="resOpen">' +
       '<span class="col"><b>' + label + '</b><span class="sub">' +
@@ -1767,13 +1771,35 @@ h2.h{font-size:18px}
       '</span></span><span class="pill lime">' + (r.due ? 'Check in' : r.active ? 'Open' : 'Set up') + '</span></button>';
   }
 
+  function maybeResolutionInvite() {
+    // Only a fresh, authenticated response may open an invitation (never a cached state).
+    if (!S || !S.me.resolutions || !S.me.resolutions.invite || ui.stack.length) return false;
+    pushSheet({t:'resolutionInvite',pid:S.me.pid});
+    return true;
+  }
+  function resolutionInviteSheet() {
+    return '<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="resInviteTitle"><div class="body" id="sheetBody"><div class="col" style="gap:20px;justify-content:center;min-height:75vh;padding:12px 4px;text-align:center"><div style="font-size:58px">🎯</div><p class="sub" style="letter-spacing:2px">BC DADS WAG · 2027</p><h2 id="resInviteTitle" style="font-size:30px;line-height:1.15">Do you want to join the 2027 New Year’s Resolution Challenge?</h2><p>Make this the year you keep your promises to yourself.</p><section class="card col" style="text-align:left;gap:12px"><b>How it works</b><p>1. Choose your own resolutions.</p><p>2. Check in each Sunday: kept it, missed it, or skip.</p><p>3. Follow your progress all year. No fines or changes to the regular WAG challenge.</p><p class="sub">Your goals and answers are not published to other members. You can leave at any time.</p></section><button class="btn" data-a="resJoin">Count me in</button><button class="btn ghost" data-a="resDecline">No thanks — don’t show again</button></div></div></div>';
+  }
+  function resolutionChoice(op) {
+    var t=top(), pid=S.me.pid;
+    if (!t || t.t !== 'resolutionInvite' || t.pid !== pid || t.saving) return;
+    t.saving=true;
+    api('resolutions',{op:op}).then(function(j){
+      t.saving=false;
+      if(!j || !j.summary || !S || S.me.pid!==pid) return;
+      S.me.resolutions=j.summary; lsSet('bcd_state',JSON.stringify(S));
+      if(top()===t) ui.stack.pop();
+      if(j.summary.status==='joined') pushSheet({t:'resolutions',pid:pid,data:j.tracker,summary:j.summary});
+      else { render(); if(!maybePow() && !maybeEasy()) showNews(); }
+    });
+  }
   function resDate(iso, offset) {
     return new Date(Date.parse(iso) + offset*86400000).toLocaleDateString('en-US',
       {month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
   }
   function resolutionSheet(t) {
     var r=t.summary, title='New Year’s resolutions';
-    var html='<p class="sub">Sunday check-ins start Jan 3, 2027. Only you see your goals in WAG. No fines or public posts. Skipped and unanswered weeks don’t count.</p>';
+    var html='<p class="sub">Sunday check-ins begin Jan 3, 2027. Your goals and answers aren’t published to other members. No fines or public posts. Skipped and unanswered weeks don’t count.</p>';
     if (r.active) html+='<h2 class="h">Week ending ' + resDate(r.week,0) + '</h2>';
     var archived='';
     t.data.goals.forEach(function(g,i){
@@ -1782,7 +1808,7 @@ h2.h{font-size:18px}
       var answer=g.log.charAt(n);
       var h='<section class="card col" style="gap:12px;overflow-wrap:anywhere"><b>'+esc(g.name)+'</b>' +
         '<span class="sub">'+(total ? 'Kept '+y+' of '+total+' weeks · '+Math.round(100*y/total)+'%' : 'No scored weeks yet')+'</span>';
-      if (!g.archived) {
+      if (!g.archived && !r.ended) {
         if (n<0) h+='<span class="sub">First check-in '+resDate(g.start,0)+'</span>';
         else {
           h+='<div class="row" style="flex-wrap:wrap">';
@@ -1801,11 +1827,11 @@ h2.h{font-size:18px}
       h+='</section>';
       if(g.archived) archived+=h; else html+=h;
     });
-    html+='<section class="card col" style="gap:12px"><label for="resLines">Add resolutions, one per line</label>' +
+    if(!r.ended) html+='<section class="card col" style="gap:12px"><label for="resLines">Add resolutions, one per line</label>' +
       '<textarea id="resLines" rows="4" style="width:100%;font-size:16px" placeholder="Read for 20 minutes a day&#10;Call my parents every Sunday">'+esc(t.draft||'')+'</textarea>' +
-      '<button class="btn" data-a="resAdd">'+(r.active?'Add goals':'Opt in and save')+'</button></section>';
+      '<button class="btn" data-a="resAdd">'+(r.active?'Add goals':'Save my resolutions')+'</button></section>';
     if(archived) html+='<details><summary>Retired goals</summary>'+archived+'</details>';
-    if(r.active) html+='<button class="btn ghost" data-a="resLeave">Opt out and keep history</button>';
+    html+='<button class="btn ghost" data-a="resLeave">Leave the challenge</button>';
     return sheetWrap(title,html);
   }
   function resolutionRequest(op, fields) {
@@ -1815,11 +1841,12 @@ h2.h{font-size:18px}
     if(!opening){ req.rev=t.data.rev; req.week=t.summary.week; t.draft=val('resLines'); }
     api('resolutions',req).then(function(j){
       if(!j || !j.tracker || !S || S.me.pid!==pid) return;
-      S.me.resolutions=j.summary;
+      S.me.resolutions=j.summary; lsSet('bcd_state',JSON.stringify(S));
+      if(j.summary.status!=='joined') { if(top()===t && t && t.t==='resolutions')ui.stack.pop(); render(); return toast('Resolution challenge dismissed'); }
       if(opening) return pushSheet({t:'resolutions',pid:pid,data:j.tracker,summary:j.summary});
       if(top()!==t) return render();
       t.data=j.tracker; t.summary=j.summary;
-      if(op==='add' || op==='leave') {t.draft='';document.getElementById('resLines').value='';}
+      if(op==='add') {t.draft='';var input=document.getElementById('resLines');if(input)input.value='';}
       renderSheet(); toast(op==='leave'?'Reminders stopped':'Saved');
     });
   }
@@ -2424,7 +2451,7 @@ h2.h{font-size:18px}
     var body = document.getElementById('sheetBody');
     var y = body && el.getAttribute('data-key') === sheetKey(t) ? body.scrollTop : 0;
     if(t.t==='resolutions' && document.getElementById('resLines')) t.draft=document.getElementById('resLines').value;
-    el.innerHTML = t.t === 'resolutions' ? resolutionSheet(t) : t.t === 'pow' ? powSheet() : t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
+    el.innerHTML = t.t === 'resolutionInvite' ? resolutionInviteSheet() : t.t === 'resolutions' ? resolutionSheet(t) : t.t === 'pow' ? powSheet() : t.t === 'avatarAdmin' ? avatarAdminSheet() : t.t === 'avatarCrop' ? avatarCropSheet(t.pid) : t.t === 'newchal' ? newChalSheet() : t.t === 'chal' ? chalSheet(t.id) : t.t === 'newpot' ? newPotSheet() : t.t === 'share' ? shareSheet() : t.t === 'settings' ? settingsSheet() : t.t === 'editpost' ? editPostSheet() : t.t === 'pot' ? potSheet(t.id) : t.t === 'deposit' ? depositSheet() : t.t === 'admin' ? adminSheet() : t.t === 'usage' ? usageSheet() : t.t === 'scrub' ? scrubSheet() : t.t === 'fbInbox' ? feedbackInboxSheet() : t.t === 'betsDone' ? betsDoneSheet() : t.t === 'post' ? postSheet() : t.t === 'photo' ? photoSheet(t.id) : t.t === 'news' ? newsSheet() : t.t === 'newsAll' ? newsAllSheet() : t.t === 'connections' ? connectionsSheet() : t.t === 'appset' ? appSetSheet() : t.t === 'easy' ? easySheet() : t.t === 'easyoff' ? easyOffSheet() : t.t === 'feedback' ? feedbackSheet() : t.t === 'log' ? logSheet() : t.t === 'bet' ? betSheet() : t.t === 'betd' ? betDetailSheet(t.id) : t.t === 'week' ? weekSheet(t.week) : t.t === 'profile' ? profileSheet(t.pid) : badgeSheet(t.id, t.pid);
     el.setAttribute('data-key', sheetKey(t));
     if (t.t === 'avatarCrop') bindAvatarCrop();
     if (t.t === 'appset') updateSyncControls();
@@ -2470,7 +2497,9 @@ h2.h{font-size:18px}
     var m = document.getElementById('fabMenu'); if (m) m.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
   var ACT = {
-    resOpen:function(){resolutionRequest('read');},
+    resJoin:function(){resolutionChoice('join');},
+    resDecline:function(){resolutionChoice('decline');},
+    resOpen:function(){if(S.me.resolutions && S.me.resolutions.status==='joined')resolutionRequest('read');},
     resAdd:function(){
       var lines=val('resLines').split(/\r?\n/).map(function(s){return s.trim();}).filter(Boolean);
       if (!lines.length) return toast('Add a resolution first.');
@@ -2478,7 +2507,7 @@ h2.h{font-size:18px}
     },
     resAnswer:function(id,el){resolutionRequest('answer',{index:Number(id),answer:el.getAttribute('data-answer')});},
     resArchive:function(id){if(confirm('Retire this goal and keep its history?')) resolutionRequest('archive',{index:Number(id)});},
-    resLeave:function(){if(confirm('Stop weekly check-ins and retire all goals?')) resolutionRequest('leave');},
+    resLeave:function(){if(confirm('Leave the 2027 challenge? Weekly check-ins will stop and you will not be invited again.')) resolutionRequest('leave');},
     adminPhotos: function() { if (!S.me.admin) return; pushSheet({t:'avatarAdmin'}); ACT.avatarReload(); },
     avatarReload: function() { api('profilePhotoState', {}, false).then(function(j) { if (j) render(); }); },
     avatarBegin: function() {
@@ -3113,7 +3142,7 @@ h2.h{font-size:18px}
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
-    refresh(false).then(function () { if (!maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
+    refresh(false).then(function () { if (!ui.stack.length && !maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
   }
   // ---------- getting new versions onto the phone quickly ----------
   // A home-screen app can sit in the background for days without reloading. So: check for a new version whenever the app

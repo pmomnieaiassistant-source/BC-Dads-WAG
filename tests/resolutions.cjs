@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('fs'),vm=require('vm');
 const src=fs.readFileSync('apps-script/Code.gs','utf8');
 new vm.Script(src);
 const props=new Map(), alerts=[];
-let today='2026-12-28';
+let today='2026-12-30';
 const context={
   loadCtx_:()=>({today}),str_:String,
   LockService:{getScriptLock:()=>({tryLock:()=>true,releaseLock(){}})},
@@ -20,6 +20,15 @@ const save=(op,args={})=>{
   return call(op,{rev:r.tracker.rev,week:r.summary.week,...args});
 };
 assert.equal(call('read').summary.active,0);
+assert.equal(call('read').summary.invite,true);
+assert.equal(call('decline',{},'b').summary.status,'declined');
+assert.equal(call('read',{},'b').summary.invite,false);
+assert.equal(call('join',{},'b').summary.status,'declined');
+assert.equal(call('add',{rev:1,week:'2026-12-27',lines:['Not authorized']},'b').ok,false);
+assert.equal(call('join').summary.status,'joined');
+assert.equal(call('read').summary.invite,false);
+assert.equal(call('join').summary.rev,1);
+assert.equal(call('decline').summary.status,'joined');
 assert.equal(save('add',{lines:['Run','Read']}).summary.due,false);
 assert.equal(call('read',{},'b').tracker.goals.length,0);
 assert.equal(save('add',{lines:['run']}).ok,false);
@@ -37,5 +46,12 @@ assert.equal(answer(0,'N').tracker.goals[0].log,'Y-N');
 assert.equal(save('archive',{index:1}).summary.due,false);
 assert.equal(save('leave').summary.active,0);
 today='2027-01-24';sync();assert.equal(alerts.length,1);
-assert.equal(call('read').tracker.goals[0].log,'Y-N');
+assert.equal(call('read').summary.status,'left');
+assert.equal(call('read').summary.invite,false);
+assert.equal(call('join').summary.status,'left');
+assert.equal(call('read').tracker.goals.length,0);
+assert.equal(JSON.parse(props.get('resolution.a')).goals[0].log,'Y-N');
+today='2028-01-01';
+assert.equal(call('read',{},'c').summary.invite,false);
+assert.equal(call('join',{},'c').ok,false);
 console.log('Resolution checks passed');
