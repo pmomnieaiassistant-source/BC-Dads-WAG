@@ -317,6 +317,22 @@ nav.tabs button.on{color:var(--lime)}
 .feedsync{padding:0 2px;font-size:13px}.feedsync .sub{font-size:13px}.feedsync .link:disabled{opacity:.5}
 .spin{opacity:.5}
 h2.h{font-size:18px}
+
+#wagRewind{position:fixed;inset:0;margin:auto;border:0;width:100%;max-width:none;height:100%;height:100dvh;max-height:none;background:#191116;color:#fff3da;padding:calc(env(safe-area-inset-top,0px) + 12px) 14px calc(env(safe-area-inset-bottom,0px) + 12px);box-sizing:border-box;overflow:hidden}
+#wagRewind[open]{display:flex;flex-direction:column;gap:9px;align-items:center}
+#wagRewind::backdrop{background:#191116}
+#wagRewind .rwRow,#wagRewind .rwBars{display:flex;align-items:center;justify-content:space-between;gap:5px;width:min(100%,560px);flex-shrink:0}
+#wagRewind i{height:4px;flex:1;background:#503e46;border-radius:5px}
+#wagRewind i.seen{background:#ffbc49}
+#wagRewind strong{font-size:15px}
+#wagRewind button{min-width:64px;min-height:44px;padding:0 14px;border:0;border-radius:24px;background:#392930;color:#fff3da;font:inherit;font-weight:700}
+#wagRewind button[hidden]{display:none}
+#wagRewind .rwNext{background:#ffbc49;color:#20161d}
+#wagRewind .rwExit{background:transparent;color:#ffbc49}
+#wagRewind button:disabled{opacity:.35}
+#wagRewind .rwStage{position:relative;min-height:0;flex:1;width:100%;touch-action:pan-y pinch-zoom;display:flex;align-items:center;justify-content:center;flex-direction:column-reverse;gap:15px}
+#wagRewind img{position:absolute;inset:0;object-fit:contain;width:100%;height:100%;user-select:none;-webkit-user-select:none}
+@media(max-height:480px){#wagRewind[open]{padding:4px 16px;gap:2px}#wagRewind button{min-height:36px}}
 </style>
 </head>
 <body>
@@ -1958,6 +1974,7 @@ h2.h{font-size:18px}
     var h = '<section class="card col" style="gap:12px"><div class="row">' + avatar(S.me.pid) + '<div class="col grow" style="gap:1px"><b style="font-size:18px">' + esc(S.me.name) + '</b><span class="sub">' + esc(S.week.label) + '</span></div></div>' +
       '<button class="btn ghost" data-a="profile" data-id="' + esc(S.me.pid) + '">View my profile and badges</button></section>';
     h += myWeekCard();
+    if (rewindEntry()) h += '<button class="card row between" style="width:100%;text-align:left;background:#691833;color:#fff3da" data-a="rewind"><b>Replay the 2026 Rewind</b><span style="color:#ffbc49">Play ▶</span></button>';
     if (canEditAvatar(S.me.pid)) h += '<button class="card row between" data-a="avatarPick" data-id="' + esc(S.me.pid) + '" style="width:100%;text-align:left"><span class="grow">Change profile picture</span>' + CHEV + '</button>';
     var cs = [S.me.whoop === 'connected' ? 'WHOOP' : null, S.me.strava === 'connected' || S.me.strava === 'upgrade' ? 'Strava' : null].filter(Boolean);
     h += '<button class="card row between" data-a="connections" style="width:100%;text-align:left;gap:10px"><span class="col grow" style="gap:1px"><b>Connections</b><span class="sub" style="font-size:13px">' + (cs.length ? esc(cs.join(' and ')) + ' connected' : 'WHOOP' + (S.me.strava && S.me.strava !== 'off' ? ', Strava' : '')) + '</span></span>' + (S.me.whoop === 'reconnect' || S.me.strava === 'reconnect' ? '<span class="tag">RECONNECT</span>' : '') + '<span class="sub">\u203a</span></button>';
@@ -2034,11 +2051,113 @@ h2.h{font-size:18px}
         : '<div><button class="pill" data-a="postPhoto"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="6" width="18" height="14" rx="3"/><circle cx="12" cy="13" r="3.5"/><path d="M8.5 6l1.5-2h4l1.5 2"/></svg><span>Add photo</span></button></div>'),
       '<button class="btn" data-a="submitPost">Post to the feed</button>');
   }
+  // Only ciphertext ships on Pages. The member API supplies the random update ID.
+  function rewindEntry() {
+    return S && S.me && (S.updates || []).find(function(u){ return /^rewind26_[a-f0-9]{64}$/.test(u.id); });
+  }
+  var rewindOpen = false;
+  function playRewind(auto) {
+    var entry = rewindEntry();
+    if (!entry || rewindOpen || !window.crypto || !crypto.subtle) return false;
+    var seen = 'wag_rewind_26_' + S.me.pid;
+    if (auto && (entry.hidden || lsGet(seen) || ui.stack.length || typing() ||
+        (window.WAGProg && WAGProg.active()))) return false;
+    var titles = ['The Rewind','All-time leaders','The comeback','Friday wins','The streak','The WAG awards','The fall challenge','From one text'];
+    var dlg = document.createElement('dialog');
+    if (!dlg.showModal) return false;
+    dlg.id = 'wagRewind';
+    dlg.setAttribute('aria-label','BC Dads WAG 2026 Rewind');
+    dlg.innerHTML = '<div class="rwBars" aria-hidden="true">'+titles.map(function(){return '<i></i>';}).join('')+'</div>'+
+      '<div class="rwRow"><strong aria-live="polite"></strong><button class="rwExit">Skip</button></div>'+
+      '<div class="rwStage"><img draggable="false" alt=""><button class="rwRetry" hidden>Retry card</button><span>Loading…</span></div>'+
+      '<div class="rwRow"><button class="rwPrev">Back</button><button class="rwPause">Pause</button><button class="rwNext">Next</button></div>';
+    document.body.appendChild(dlg);
+    try { dlg.showModal(); } catch(e){dlg.remove();return false;} rewindOpen = true;
+    var get=function(q){return dlg.querySelector(q);}, img=get('img'), stage=get('.rwStage');
+    var index=0, timer, serial=0, urls=[], pending=[], ready=false, closed=false, startX=null;
+    var paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
+    var key=crypto.subtle.importKey('raw',Uint8Array.from(entry.id.slice(9).match(/../g),function(h){return parseInt(h,16);}), 'AES-GCM',false,['decrypt']);
+    function card(i) {
+      if (!pending[i]) pending[i]=Promise.all([key,fetch('rewind/2026/'+(i+1)+'.bin').then(function(r){
+        if (!r.ok) throw Error('Card unavailable');
+        return r.arrayBuffer();
+      })]).then(function(pair){
+        return crypto.subtle.decrypt({name:'AES-GCM',iv:pair[1].slice(0,12),
+          additionalData:new TextEncoder().encode('WAG-2026-'+(i+1))},pair[0],pair[1].slice(12));
+      }).then(function(bytes){
+        if (!closed) urls[i]=URL.createObjectURL(new Blob([bytes],{type:'image/png'}));
+        return urls[i];
+      }).catch(function(e){pending[i]=null;throw e;});
+      return pending[i];
+    }
+    function schedule(){
+      clearTimeout(timer);
+      get('.rwPause').textContent=paused?'Play':'Pause';
+      if (!closed && ready && !paused && !document.hidden) timer=setTimeout(function(){go(index+1);},index===1||index===6?14000:9000);
+    }
+    function finish(mark) {
+      if(closed) return;
+      closed=true; rewindOpen=false; clearTimeout(timer);
+      document.removeEventListener('visibilitychange',schedule);
+      dlg.close(); dlg.remove(); urls.forEach(function(u){URL.revokeObjectURL(u);});
+      if(mark && rewindEntry() && rewindEntry().id===entry.id){
+        lsSet(seen,'1');
+        if(!entry.hidden) api('updateHide',{id:entry.id},true,{noState:true});
+      }
+      if(auto && S){ if(!maybePow() && !maybeEasy()) showNews(); }
+    }
+    function go(i) {
+      if(i>=titles.length) return finish(true);
+      if(i<0 || closed) return;
+      var token=++serial;
+      index=i; ready=false; schedule();
+      img.style.visibility='hidden'; get('.rwRetry').hidden=true;
+      get('.rwStage span').textContent='Loading…';
+      get('strong').textContent=(i+1)+' / 8   ·   '+titles[i];
+      get('.rwPrev').disabled=i===0;
+      get('.rwNext').textContent=i===7?'Done':'Next';
+      get('.rwExit').textContent=i===7?'Close':'Skip';
+      dlg.querySelectorAll('i').forEach(function(bar,j){bar.classList.toggle('seen',j<=i);});
+      card(i).then(function(url){
+        if(closed || token!==serial) return;
+        img.src=url;
+        return img.decode();
+      }).then(function(){
+        if(closed || token!==serial) return;
+        img.alt=titles[i]; img.style.visibility='visible'; get('.rwStage span').textContent='';
+        ready=true; schedule();
+        if(i<7) card(i+1).catch(function(){});
+      }).catch(function(){
+        if(closed || token!==serial) return;
+        get('.rwStage span').textContent='Couldn’t load this card.';
+        get('.rwRetry').hidden=false;
+      });
+    }
+    get('.rwRetry').onclick=function(){go(index);};
+    get('.rwExit').onclick=function(){finish(true);};
+    dlg.oncancel=function(e){e.preventDefault();finish(true);};
+    get('.rwPrev').onclick=function(){go(index-1);};
+    get('.rwNext').onclick=function(){go(index+1);};
+    get('.rwPause').onclick=function(){paused=!paused;schedule();};
+    dlg.onkeydown=function(e){
+      if(e.key==='ArrowLeft')go(index-1);
+      if(e.key==='ArrowRight')go(index+1);
+    };
+    stage.onpointerdown=function(e){if(e.target!==img && e.target!==stage)return; startX=e.clientX; clearTimeout(timer);stage.setPointerCapture(e.pointerId);};
+    stage.onpointerup=function(e){
+      if(startX!==null && Math.abs(e.clientX-startX)>38)go(index+(e.clientX<startX?1:-1));
+      startX=null;schedule();
+    };
+    stage.onpointercancel=function(){startX=null;schedule();};
+    document.addEventListener('visibilitychange',schedule);
+    go(0); return true;
+  }
+
   function showNews() {
     if (ui.newsDone || !S || !S.updates) return;
     if (S.me.easy) return;   // easy mode: no splash screens but the one big button (messages stay under Me, What's new)
     ui.newsDone = true;
-    ui.news = S.updates.filter(function (u) { return !u.hidden; });
+    ui.news = S.updates.filter(function (u) { return !u.hidden && u !== rewindEntry(); });
     if (ui.news.length && !ui.stack.length) pushSheet({ t: 'news' });
   }
   function newsBody(u) {
@@ -2052,7 +2171,7 @@ h2.h{font-size:18px}
       '<div class="news-actions"><button class="btn ghost" data-a="newsNext">Close</button><button class="btn" data-a="newsHide">Hide</button></div>');
   }
   function newsAllSheet() {
-    var all = S.updates || [];
+    var all = (S.updates || []).filter(function(u){return u !== rewindEntry();});
     return sheetWrap("What's new", all.length ? all.map(newsBody).join('') : '<div class="empty">No messages yet.</div>', '');
   }
   function feedbackSheet() {
@@ -2401,6 +2520,7 @@ h2.h{font-size:18px}
     var m = document.getElementById('fabMenu'); if (m) m.setAttribute('aria-hidden', on ? 'false' : 'true');
   }
   var ACT = {
+    rewind: function(){if(!playRewind(false)) toast('Reopen WAG online to play the rewind.');},
     adminPhotos: function() { if (!S.me.admin) return; pushSheet({t:'avatarAdmin'}); ACT.avatarReload(); },
     avatarReload: function() { api('profilePhotoState', {}, false).then(function(j) { if (j) render(); }); },
     avatarBegin: function() {
@@ -3003,7 +3123,7 @@ h2.h{font-size:18px}
     function show(px, anim) { ptr.style.transition = anim ? 'transform .2s, opacity .2s' : 'none'; ptr.style.opacity = px > 6 ? Math.min(1, px / GO) : 0; ptr.style.transform = 'translateY(' + (px - 60) + 'px) rotate(' + (px * 3) + 'deg)'; }
     document.addEventListener('touchstart', function (e) {
       y0 = null; pull = 0;
-      if (!KEY || !S || ui.busy || e.touches.length !== 1 || !atTop()) return;
+      if (rewindOpen || !KEY || !S || ui.busy || e.touches.length !== 1 || !atTop()) return;
       var t = top(); if (t && (t.t === 'log' || t.t === 'bet' || t.t === 'feedback' || t.t === 'post' || t.t === 'avatarCrop')) return;
       y0 = e.touches[0].clientY;
     }, { passive: true });
@@ -3035,7 +3155,7 @@ h2.h{font-size:18px}
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
-    refresh(false).then(function () { if (!maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
+    refresh(false).then(function (j) { if (j && j.ok && j.state && playRewind(true)) { pushRefresh(); return; } if (!maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
   }
   // ---------- getting new versions onto the phone quickly ----------
   // A home-screen app can sit in the background for days without reloading. So: check for a new version whenever the app
@@ -3048,7 +3168,7 @@ h2.h{font-size:18px}
     navigator.serviceWorker.addEventListener('controllerchange', function () {
       if (!hadSW || wait) return;                 // first install: nothing to refresh
       function go() {
-        if (ui.stack.length || ui.busy || spinCount || outbox.length || typing() || (window.WAGProg && WAGProg.active())) return;
+        if (rewindOpen || ui.stack.length || ui.busy || spinCount || outbox.length || typing() || (window.WAGProg && WAGProg.active())) return;
         clearInterval(wait); toast('Updating to the new version\u2026'); setTimeout(function () { location.reload(); }, 600);
       }
       wait = setInterval(go, 1500); go();
@@ -3067,7 +3187,7 @@ h2.h{font-size:18px}
       refresh(true).then(function () {
         // Back from linking WHOOP: put the welcome away once it is connected.
         if (ui.powOpen && !powDue()) { ui.powOpen = false; closeAll(); render(); toast('WHOOP connected. Welcome, Pow.'); return; }
-        if (away > 3 * 60 * 1000 && !maybePow()) maybeEasy();
+        if (!rewindOpen && away > 3 * 60 * 1000 && !maybePow()) maybeEasy();
       });
     }
   });
