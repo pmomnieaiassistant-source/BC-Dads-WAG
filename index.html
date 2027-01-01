@@ -330,7 +330,7 @@ h2.h{font-size:18px}
 #wagRewind .rwNext{background:#ffbc49;color:#20161d}
 #wagRewind .rwExit{background:transparent;color:#ffbc49}
 #wagRewind button:disabled{opacity:.35}
-#wagRewind .rwStage{position:relative;min-height:0;flex:1;width:100%;touch-action:pan-y pinch-zoom;display:flex;align-items:center;justify-content:center;flex-direction:column-reverse;gap:15px}
+#wagRewind .rwStage{position:relative;min-height:0;flex:1;width:100%;touch-action:manipulation;cursor:pointer;display:flex;align-items:center;justify-content:center;flex-direction:column-reverse;gap:15px}
 #wagRewind img{position:absolute;inset:0;object-fit:contain;width:100%;height:100%;user-select:none;-webkit-user-select:none}
 @media(max-height:480px){#wagRewind[open]{padding:4px 16px;gap:2px}#wagRewind button{min-height:36px}}
 </style>
@@ -2074,7 +2074,7 @@ h2.h{font-size:18px}
     document.body.appendChild(dlg);
     try { dlg.showModal(); } catch(e){dlg.remove();return false;} rewindOpen = true;
     var get=function(q){return dlg.querySelector(q);}, img=get('img'), stage=get('.rwStage');
-    var index=0, timer, serial=0, urls=[], pending=[], ready=false, closed=false, startX=null;
+    var index=0, timer, serial=0, urls=[], pending=[], ready=false, closed=false, tap=null;
     var paused=matchMedia('(prefers-reduced-motion: reduce)').matches;
     var key=crypto.subtle.importKey('raw',Uint8Array.from(entry.id.slice(9).match(/../g),function(h){return parseInt(h,16);}), 'AES-GCM',false,['decrypt']);
     function card(i) {
@@ -2143,12 +2143,30 @@ h2.h{font-size:18px}
       if(e.key==='ArrowLeft')go(index-1);
       if(e.key==='ArrowRight')go(index+1);
     };
-    stage.onpointerdown=function(e){if(e.target!==img && e.target!==stage)return; startX=e.clientX; clearTimeout(timer);stage.setPointerCapture(e.pointerId);};
-    stage.onpointerup=function(e){
-      if(startX!==null && Math.abs(e.clientX-startX)>38)go(index+(e.clientX<startX?1:-1));
-      startX=null;schedule();
+    stage.onpointerdown=function(e){
+      if(e.isPrimary===false){tap=null;schedule();return;}
+      if(e.button!==0 || e.target.closest('button')) return;
+      tap={id:e.pointerId,x:e.clientX,y:e.clientY};
+      clearTimeout(timer);
+      stage.setPointerCapture(e.pointerId);
     };
-    stage.onpointercancel=function(){startX=null;schedule();};
+    stage.onpointermove=function(e){
+      if(tap && tap.id===e.pointerId && Math.hypot(e.clientX-tap.x,e.clientY-tap.y)>12){
+        tap=null; schedule();
+      }
+    };
+    stage.onpointerup=function(e){
+      if(!tap || tap.id!==e.pointerId)return;
+      var point=tap; tap=null;
+      if(Math.hypot(e.clientX-point.x,e.clientY-point.y)<=12){
+        var bounds=stage.getBoundingClientRect();
+        go(index+(point.x<bounds.left+bounds.width/2?-1:1));
+      }
+      schedule();
+    };
+    stage.onpointercancel=stage.onlostpointercapture=function(e){
+      if(tap && tap.id===e.pointerId){tap=null;schedule();}
+    };
     document.addEventListener('visibilitychange',schedule);
     go(0); return true;
   }
