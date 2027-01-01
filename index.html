@@ -2056,11 +2056,13 @@ h2.h{font-size:18px}
     return S && S.me && (S.updates || []).find(function(u){ return /^rewind26_[a-f0-9]{64}$/.test(u.id); });
   }
   var rewindOpen = false;
+  // Shared New Year's window ends Jan 1 at 9 pm Eastern, even across reinstalls.
+  function rewindEncore() { return Date.now() < Date.parse('2027-01-02T02:00:00Z'); }
   function playRewind(auto) {
     var entry = rewindEntry();
     if (!entry || rewindOpen || !window.crypto || !crypto.subtle) return false;
     var seen = 'wag_rewind_26_' + S.me.pid;
-    if (auto && (entry.hidden || lsGet(seen) || ui.stack.length || typing() ||
+    if (auto && (document.hidden || (!rewindEncore() && (entry.hidden || lsGet(seen) || ui.stack.length)) || typing() ||
         (window.WAGProg && WAGProg.active()))) return false;
     var titles = ['The Rewind','All-time leaders','The comeback','Friday wins','The streak','The WAG awards','The fall challenge','From one text'];
     var dlg = document.createElement('dialog');
@@ -2104,7 +2106,7 @@ h2.h{font-size:18px}
         lsSet(seen,'1');
         if(!entry.hidden) api('updateHide',{id:entry.id},true,{noState:true});
       }
-      if(auto && S){ if(!maybePow() && !maybeEasy()) showNews(); }
+      if(auto===true && S && !ui.stack.length){ if(!maybePow() && !maybeEasy()) showNews(); }
     }
     function go(i) {
       if(i>=titles.length) return finish(true);
@@ -3173,7 +3175,7 @@ h2.h{font-size:18px}
     if (!KEY) { renderKeyScreen(''); return; }
     var cached = lsGet('bcd_state');
     if (cached && !S) { try { S = JSON.parse(cached); if (!S.badges || !S.stats || !S.bets || !S.bank.openBets || (S.bets[0] && !S.bets[0].pairs)) S = null; else render(); } catch (e) { S = null; } }
-    refresh(false).then(function (j) { if (j && j.ok && j.state && playRewind(true)) { pushRefresh(); return; } if (!maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
+    refresh(false).then(function (j) { if (rewindOpen || ((rewindEncore() || (j && j.ok && j.state)) && playRewind(true))) { pushRefresh(); return; } if (!maybePow() && !maybeEasy()) showNews(); pushRefresh(); });
   }
   // ---------- getting new versions onto the phone quickly ----------
   // A home-screen app can sit in the background for days without reloading. So: check for a new version whenever the app
@@ -3201,7 +3203,10 @@ h2.h{font-size:18px}
   document.addEventListener('visibilitychange', function () {
     if (document.hidden) { ui.hiddenAt = Date.now(); return; }
     if (KEY && S) {
-      var away = ui.hiddenAt ? Date.now() - ui.hiddenAt : 0;
+      var returning = !!ui.hiddenAt;
+      var away = returning ? Date.now() - ui.hiddenAt : 0;
+      ui.hiddenAt = 0;
+      if (returning && rewindEncore()) playRewind('resume');
       refresh(true).then(function () {
         // Back from linking WHOOP: put the welcome away once it is connected.
         if (ui.powOpen && !powDue()) { ui.powOpen = false; closeAll(); render(); toast('WHOOP connected. Welcome, Pow.'); return; }
