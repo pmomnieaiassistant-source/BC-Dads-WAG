@@ -1,0 +1,70 @@
+.app{max-width:1060px;margin:auto;padding:0 28px 55px;--a:var(--primary)}
+.app header,.brand,.join,.meta,.row,.between{display:flex;align-items:center;gap:9px}
+.app header,.between{justify-content:space-between}
+.app header{height:86px;border-bottom:1px solid var(--border)}
+.brand{font-size:23px;font-weight:900;letter-spacing:-1.2px}
+.brand svg,.intro span,.app footer span{color:var(--primary)}
+.join{border:1px solid #55565b;border-radius:40px;padding:10px 17px;font-size:14px;font-weight:700}
+.intro{margin:6vh 0 30px}
+.app h1,.app h2,.copy strong{font:800 clamp(50px,6vw,78px)/1 var(--title);letter-spacing:-.02em;text-transform:uppercase}
+.intro p,.app footer,.soft{color:#b6b5ba}
+.intro p{margin-top:10px}
+.deck{display:grid;grid-template-columns:repeat(3,1fr);gap:18px}
+.deck button{position:relative;text-align:left;color:#16171a;overflow:hidden;border-radius:22px;padding:0;display:flex;flex-direction:column;transition:transform .2s}
+.deck button:hover{transform:translateY(-4px)}
+.art{width:100%;padding-top:10px;overflow:hidden;border-bottom:2px solid #191919}
+.art svg{width:100%;display:block}
+.copy{padding:22px 23px 76px}
+.copy strong{font-size:clamp(32px,4vw,48px)}
+.copy p{font-size:15px;font-weight:600;max-width:245px}
+.meta{gap:6px;font-size:13px;font-weight:800;margin:12px 0}
+.meta svg+svg{margin-left:9px}
+.deck b{position:absolute;bottom:18px;right:19px;background:#16171a;color:white;border-radius:50%;display:grid;place-items:center;width:42px;height:42px}
+.app footer{text-align:center;font-size:14px;padding:30px 0}
+.app footer span{padding:0 10px}
+@media(max-width:760px){
+.app{padding:0 16px 30px}.brand{font-size:20px}.app header{height:72px}.intro{margin:30px 0 22px}.intro p{font-size:14px}.join{font-size:13px;padding:9px 12px}
+.deck{display:flex;flex-direction:column;gap:14px}.deck button{min-height:156px;justify-content:center;border-radius:18px}
+.art{position:absolute;right:-7%;width:52%;bottom:0;border:0;padding:0}.copy{position:relative;width:62%;padding:17px 0 18px 17px}.copy strong{font-size:clamp(29px,8.7vw,40px)}.copy p{font-size:13px;line-height:1.3}.meta{font-size:12px;margin:9px 0}.deck b{display:none}.app footer{font-size:12px}
+}
+.inner{max-width:510px;margin:30px auto;overflow-wrap:anywhere}
+.inner[aria-busy=true] button{pointer-events:none}
+.app h2{font-size:44px;color:var(--a)}
+.app h3{font-size:23px}
+.panel,.stack,.field,.app details[open]>div.stack{display:flex;flex-direction:column;gap:16px}
+.panel{background:#202125;border:1px solid #343538;border-radius:19px;padding:18px;gap:12px;white-space:pre-line}
+.panel svg{max-width:100%}
+.panel h2{letter-spacing:.025em}
+.field{font-weight:700;gap:7px}
+.app input,.app textarea,.app select{min-width:0;display:block;width:100%;background:#1e2024;border-radius:12px;padding:13px;border:1px solid #49494f;font-size:16px;font-weight:500}
+.app textarea{resize:vertical;min-height:105px}
+.app input[type=checkbox]{flex-shrink:0;appearance:none;width:44px;height:26px;padding:3px;background:#49494e;border-radius:20px;cursor:pointer;border:none}
+.app input[type=checkbox]::after{content:'';display:block;width:20px;height:20px;border-radius:50%;background:white}
+.app input[type=checkbox]:checked{background:var(--a)}
+.app input[type=checkbox]:checked::after{transform:translateX(18px);background:#171719}
+.app small{font-size:13px;color:#c2c2c8;display:block;font-weight:500}
+.app summary{font-weight:700;padding:13px 0}
+.app details{border-top:1px solid #414145}
+.app details p{padding:8px 0}
+.main,.btn,.tabs button,.faces button,.resume{border-radius:14px;display:flex;align-items:center;justify-content:center;gap:8px;font-weight:800;padding:13px 15px;background:#28292e;border:1px solid #46474c;min-width:0}
+.main,.app button[aria-pressed=true],.resume{background:var(--a);color:#141417;border-color:var(--a)}
+.main{flex:1;padding:16px}
+.btn:hover{border-color:var(--a)}
+.kicker{font-weight:900;letter-spacing:.06em;text-transform:uppercase;color:var(--a);font-size:14px}
+.tabs,.faces{display:flex;gap:5px}
+.tabs button,.faces button{padding:11px 4px;font-size:14px;flex:1}
+.faces button{font-size:22px;padding:6px 0}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.grid button{overflow-wrap:anywhere}
+.player{display:flex;align-items:center;gap:8px;border-top:1px solid var(--border);padding:10px 0;font-size:14px}
+.player span{flex:1}.player button{padding:8px 0;color:var(--a);font-size:13px}
+.entry{border-bottom:1px solid var(--border);font-size:15px;white-space:pre-line}
+.banner{height:158px;border-radius:18px;text-align:center;overflow:hidden}
+.banner svg{height:100%}
+.error{position:fixed;bottom:18px;left:50%;transform:translateX(-50%);width:min(90%,420px);padding:16px;background:#ff967f;color:#18181a;border-radius:15px;z-index:5;font-weight:bold;box-shadow:0 7px 24px #0007}
+.resume{margin:15px auto 0;width:100%;font-size:14px;padding:9px}
+@media(max-width:760px){.copy p{max-width:92%}.app h2{font-size:38px}.app .faces{gap:4px}.faces button{font-size:20px}}
+@media(min-width:515px) and (max-width:760px){.art{width:226px;right:0}.copy{width:59%}}
+.app details summary{list-style-position:inside}.app button:active{opacity:.75}
+.app button{touch-action:manipulation}
+.entry{overflow-wrap:anywhere}

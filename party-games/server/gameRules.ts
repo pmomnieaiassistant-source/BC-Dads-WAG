@@ -1,0 +1,9 @@
+export const defaults={count:0,mystery:false,format:'One word',mode:'Double Bluff',rounds:5,last:true,category:'Mixed',custom:'',hint:false,mole:'None',aware:true,twins:false,detective:false,jester:false,lovers:false,judge:false,mime:false,ghost:false,secret:false,chat:true,night:60,trial:true,reveal:true,theme:'Ski lodge',ai:false}
+export const categories=['Mixed','Food','Places','Sports','Everyday','Nature','Custom']
+export const modes=['Double Bluff','Classic','Elimination','Decoy']
+export function recommend(g:number,n:number){return g===2?(n<7?1:Math.min(6,Math.round(n/4))):n<9?1:n<12?2:Math.min(5,Math.floor(n/4))}
+export function rules(g:number,o:any){
+if(g===2)return 'At night, everyone writes a will. Mafia choose a victim, the Doctor protects one person and the Detective checks one allegiance. Discuss the morning report, then '+(o.trial?'nominate someone to defend themselves. A majority of survivors must convict.':'vote to remove a suspect.')+' The town wins by finding all Mafia. Mafia win at parity.'
+if(!g)return 'Give one clue each, going around the room. Vote, then the accused says the word. A correct answer keeps their role hidden. A wrong guess exposes an agent. Agents secretly remove one civilian each round and win at parity. Catch every agent to win. Each round has a new word.'
+return ({'Double Bluff':'The accused says the word. A correct answer conceals their role. Expose all imposters before time runs out. New word each round.',Classic:'One vote. Catch an imposter to win.'+(o.last?' A caught imposter can steal the win by guessing the word.':''),Elimination:'Vote one player out each round. Keep the same word and give fresh clues until all imposters are out or reach parity.',Decoy:'One group has a different but related word. Nobody knows which word is the decoy. Vote for a player with the minority word to win.'} as any)[o.mode]+' Give one clue each in a circle before every vote.'
+}
